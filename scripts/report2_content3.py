@@ -1,7 +1,8 @@
 """Bao cao 2 - muc 3: trich rut dac trung va he CSDL quan tri dac trung (noi dung 3 cua de bai)."""
 from __future__ import annotations
 
-from build_docs import FIG, pct
+from build_docs import FIG
+from report2_fmt import nums, pct, vn
 from docx_helpers import Report
 from treedb import config, db
 
@@ -30,9 +31,9 @@ def sec_overview(r: Report, ctx: dict):
         "Dựng các cấu trúc chỉ mục đa chiều: cây k-d, cây R, cây tứ phân, phân cụm K-means "
         "(scripts/build_index.py).",
     ])
-    r.p(f"Thời gian đo trên một ảnh truy vấn thử (CPU, ms): tách nền {tm['remove_background']:.0f}, màu sắc "
-        f"{tm['extract_color']:.0f}, hình dạng {tm['extract_shape']:.0f}, kết cấu {tm['extract_texture']:.0f}, "
-        f"embedding {tm['extract_deep']:.0f}. Khi xây CSDL, ba bộ thủ công chạy song song nhiều tiến trình và "
+    r.p(f"Thời gian đo trên một ảnh truy vấn thử (CPU, ms): tách nền {vn(tm['remove_background'], 0)}, màu sắc "
+        f"{vn(tm['extract_color'], 0)}, hình dạng {vn(tm['extract_shape'], 0)}, kết cấu {vn(tm['extract_texture'], 0)}, "
+        f"embedding {vn(tm['extract_deep'], 0)}. Khi xây CSDL, ba bộ thủ công chạy song song nhiều tiến trình và "
         "embedding chạy theo lô 32 ảnh, nên toàn bộ CSDL được trích rút trong khoảng một phút.")
 
 
@@ -100,7 +101,9 @@ def sec_database(r: Report, ctx: dict):
     r.h(3, "Mô hình dữ liệu")
     r.p("Hệ CSDL dùng mô hình lai [1, bài 1, tr. 18]: phần quan hệ lưu siêu dữ liệu của ảnh để truy vấn chính xác bằng SQL, phần "
         "vector lưu đặc trưng nội dung để truy vấn tương tự. Ảnh gốc là đối tượng dữ liệu đa phương tiện được lưu "
-        "dạng tệp và được tham chiếu bằng đường dẫn [1, bài 2, tr. 42], kèm mã băm SHA-1 để kiểm tra toàn vẹn. Hệ quản trị chọn SQLite vì gọn (một tệp), "
+        "dạng tệp và được tham chiếu bằng đường dẫn [1, bài 2, tr. 42]; đường dẫn trỏ tới ảnh đã tách nền "
+        "(data/images_nobg). Kích thước tệp và mã băm SHA-1 lưu cùng bản ghi là của ảnh chuẩn hoá 512×512 trước tách "
+        "nền (data/images), dùng để truy vết ảnh nguồn mà ảnh tách nền được sinh ra. Hệ quản trị chọn SQLite vì gọn (một tệp), "
         "có giao dịch ACID và đủ cho vài nghìn ảnh; vector được lưu dạng BLOB float32 để đọc nhanh vào ma trận NumPy.")
     r.h(3, "Phân loại siêu dữ liệu")
     r.p("Theo bài giảng, siêu dữ liệu ảnh gồm văn bản mô tả, các thuộc tính lưu bằng mô hình quan hệ và siêu dữ liệu "
@@ -111,7 +114,7 @@ def sec_database(r: Report, ctx: dict):
         ["Quan hệ: thông số kỹ thuật của tệp", "filename, path, width, height, format, file_size, sha1, orig_width, "
          "orig_height", "Tính khi chuẩn hoá ảnh"],
         ["Mô tả nội dung (mức nhận diện)", "genus (chi cây), group_label (lá rộng / lá kim), source_title",
-         "Suy từ category nguồn, kiểm tra bằng mắt"],
+         "Suy tự động từ category và tiêu đề nguồn (biểu thức chính quy)"],
         ["Dựa trên nội dung (mức miêu tả)", "fg_coverage + 4 vector đặc trưng trong bảng features",
          "Trích rút tự động từ điểm ảnh"],
     ], widths=[5.0, 6.5, 4.5], caption="Siêu dữ liệu được quản lý trong CSDL", size=10)
@@ -146,7 +149,7 @@ def sec_database(r: Report, ctx: dict):
     r.table(["Bộ", "Chiều", "Độ đo", "Số vector", "Bố cục khối"], sets_rows, widths=[1.8, 1.4, 1.8, 2.0, 9.0],
             caption="Nội dung bảng feature_sets sau khi trích rút", size=9.5, align_center_cols={1, 2, 3})
     r.p(f"CSDL hiện có {dbs['images']} ảnh, {sum(v['count'] for v in dbs['feature_sets'].values())} vector đặc trưng "
-        f"thuộc {len(dbs['feature_sets'])} bộ, dung lượng tệp SQLite {dbs['db_size_bytes'] / 1024 / 1024:.1f} MB.")
+        f"thuộc {len(dbs['feature_sets'])} bộ, dung lượng tệp SQLite {vn(dbs['db_size_bytes'] / 1024 / 1024, 1)} MB.")
     r.h(3, "Các thao tác quản trị")
     r.table(["Thao tác", "Hàm (src/treedb/db.py)", "Mô tả"], [
         ["Thêm / cập nhật ảnh", "upsert_image", "INSERT … ON CONFLICT(filename) DO UPDATE"],
@@ -166,11 +169,32 @@ def _sample_record(r: Report, ctx: dict):
     conn.close()
     keys = ["image_id", "filename", "width", "height", "file_size", "source_title", "author", "license", "genus",
             "group_label", "fg_coverage"]
-    rows = [[k, str(round(img[k], 4) if isinstance(img[k], float) else img[k])] for k in keys]
-    rows += [[f"features[{s}] ({v.size} chiều)", ", ".join(f"{x:.3f}" for x in v[:6]) + ", …"]
+    label = {"file_size": "file_size (ảnh trước tách nền, byte)"}
+    rows = [[label.get(k, k), vn(img[k], 4) if isinstance(img[k], float) else str(img[k])] for k in keys]
+    rows += [[f"features[{s}] ({v.size} chiều)", "; ".join(f"{vn(x, 3)}" for x in v[:6]) + "; …"]
              for s, v in vecs.items()]
     r.table(["Trường", "Giá trị"], rows, widths=[5.0, 11.0],
             caption=f"Ví dụ một bản ghi trong CSDL: ảnh {img['filename']}", size=9.5)
+
+
+def _weights_rationale(r: Report, ctx: dict):
+    """Vi sao chon 0,3/0,25/0,2/0,25 va do nhay cua ket qua voi trong so."""
+    fs = ctx["eval"]["feature_sets"]
+    w = config.DEFAULT_WEIGHTS
+    hand = w["color"] + w["shape"] + w["texture"]
+    r.p("Cách chọn trọng số: trọng số được nhóm đặt thủ công theo vai trò của từng bộ, không phải kết quả của một "
+        "phép tối ưu. Màu sắc nhận trọng số lớn nhất "
+        f"({vn(w['color'], 2)}) vì là bộ thủ công phân biệt tốt nhất khi dùng riêng (P@5 = {vn(fs['color']['p_at_k'], 3)}); "
+        f"hình dạng nhận {vn(w['shape'], 2)} dù yếu khi dùng riêng ({vn(fs['shape']['p_at_k'], 3)}) vì nó mô tả dáng tán – "
+        "thông tin mà màu và kết cấu không có, và là đặc điểm nhận diện cây được chọn ở Báo cáo 1; kết cấu nhận "
+        f"{vn(w['texture'], 2)} vì phần lớn thông tin của nó trùng với màu (cùng lấy từ điểm ảnh của tán). Embedding chỉ "
+        f"nhận {vn(w['deep'], 2)} để ba bộ đặc trưng thủ công thiết kế ở nội dung 2 vẫn chiếm "
+        f"{vn(hand, 2)} tổng trọng số, tức kết quả vẫn giải thích được qua màu, hình dạng, kết cấu (mục 4.2). Nhóm "
+        "không dò trọng số trên tập đánh giá ở mục 4.3, vì làm vậy sẽ khiến số liệu đánh giá lạc quan hơn thực tế. "
+        "Để kiểm tra độ nhạy, nhóm chạy lại với trọng số bằng nhau (0,25 cho mỗi bộ): P@5 = "
+        f"{vn(fs['combined(equal)']['p_at_k'], 3)} so với {vn(fs['combined(default)']['p_at_k'], 3)} của trọng số mặc "
+        "định (mục 4.3), nên kết quả không phụ thuộc đáng kể vào lựa chọn trọng số cụ thể; người dùng có thể chỉnh "
+        "trọng số trên giao diện demo.")
 
 
 def sec_norm_index(r: Report, ctx: dict):
@@ -181,7 +205,8 @@ def sec_norm_index(r: Report, ctx: dict):
         "cách trung bình giữa hai ảnh ngẫu nhiên trong CSDL (ước lượng trên 4 000 cặp). Khoảng cách chuẩn hoá "
         "d̃_s = d_s / scale_s có kỳ vọng ≈ 1 với cặp ảnh ngẫu nhiên, nên kết hợp tuyến tính được: "
         "D = Σ_s w_s·d̃_s, Σ_s w_s = 1. Độ tương đồng trả về cho người dùng là sim = 1/(1 + D) ∈ (0, 1]. Trọng số "
-        "mặc định: " + ", ".join(f"{k} = {v}" for k, v in config.DEFAULT_WEIGHTS.items()) + ".")
+        "mặc định: " + "; ".join(f"{k} = {vn(v, 2)}" for k, v in config.DEFAULT_WEIGHTS.items()) + ".")
+    _weights_rationale(r, ctx)
     r.h(2, "3.5. Cấu trúc chỉ mục đa chiều")
     dim_e = sum(f["dim"] for f in ctx["feature_sets"])
     r.p(f"Các chỉ mục được dựng trên không gian nhúng chung E ({dim_e} chiều): nối vector đã chuẩn hoá của mọi bộ, "
@@ -190,7 +215,7 @@ def sec_norm_index(r: Report, ctx: dict):
         "lọc rồi tinh chỉnh: chỉ mục chọn nhanh một tập ứng viên, sau đó ứng viên được xếp hạng lại bằng D chính xác.")
     r.table(["Chỉ mục", "Không gian", "Cách dựng", "Cách tìm"], [
         ["Cây k-d", f"PCA {im['kdtree']['pca_dim']} chiều (giữ {pct(im['kdtree']['explained_variance'])} phương "
-                    "sai)", "Chia đôi luân phiên theo từng trục tại trung vị (SciPy cKDTree)",
+                    "sai)", "Mỗi nút chia đôi tại trung vị theo trục có độ trải lớn nhất (SciPy cKDTree)",
          f"Lấy {config.CANDIDATE_POOL} láng giềng gần nhất làm ứng viên"],
         ["Cây R", f"PCA {im['rtree']['pca_dim']} chiều ({pct(im['rtree']['explained_variance'])})",
          f"Nạp lô Sort-Tile-Recursive, mỗi nút lưu MBR, lá ≤ 16 điểm ({im['rtree']['n_leaves']} lá, cao "

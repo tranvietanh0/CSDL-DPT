@@ -129,7 +129,8 @@ def _vector(r: Report):
     r.p("Kết hợp nhiều bộ đặc trưng: bài giảng chỉ có tiền lệ kết hợp có trọng số giữa biểu đồ vật thể và hình nền "
         "[1, bài 11, tr. 17]. Công thức kết hợp D = Σ_s w_s·d_s/scale_s ở mục 3.4 là do nhóm đề xuất theo tinh thần "
         "đó. Phản hồi liên quan theo bài giảng: Qⱼ₊₁ = Qⱼ + α·Σ_{D ∈ Rel} D − β·Σ_{D ∈ NonRel} D [1, bài 8, tr. 13]; "
-        "nhóm dùng dạng Rocchio lấy trung bình và chia cho tổng hệ số [11] để vector mới giữ cùng thang đo.")
+        "nhóm dùng dạng Rocchio lấy trung bình các vector liên quan và không liên quan [11], rồi chia thêm cho tổng "
+        "hệ số α + β − γ (bổ sung của nhóm) để vector mới giữ cùng thang đo với vector trong CSDL.")
 
 
 def _index(r: Report):

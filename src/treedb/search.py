@@ -110,13 +110,16 @@ class Searcher:
         return result
 
     def query_by_id(self, image_id: int, top_k: int = config.TOP_K, backend: str = "linear",
-                    weights: dict | None = None, exclude_self: bool = True, filters: dict | None = None) -> dict:
-        """Truy van bang mot anh da co trong CSDL (dung dac trung da luu) - phuc vu danh gia."""
+                    weights: dict | None = None, exclude_self: bool = True, filters: dict | None = None,
+                    exclude_ids: set[int] | None = None) -> dict:
+        """Truy van bang mot anh da co trong CSDL (dung dac trung da luu) - phuc vu danh gia.
+        exclude_ids: cac anh khac can loai khoi ket qua (vd. anh cung tac gia)."""
         if weights:
             self.space.set_weights(weights)
         row = self.space.pos[int(image_id)]
         feats = {s: self.space.X[s][row] for s in self.space.sets}
-        excl = {int(image_id)} if exclude_self else None
+        excl = ({int(image_id)} if exclude_self else set()) | set(exclude_ids or ())
+        excl = excl or None
         result = self._rank(feats, top_k, backend, excl, {}, filters)
         result["query"] = {"image_id": int(image_id), "features": {s: {"vector": v} for s, v in feats.items()}}
         return result

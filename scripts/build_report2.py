@@ -13,10 +13,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_report1 as r1  # noqa: E402
-from build_docs import GROUP, cover, f3, load_context  # noqa: E402
+from build_docs import GROUP, cover, load_context  # noqa: E402
+from report2_fmt import f3, pct, vn  # noqa: E402
 from docx_helpers import Report  # noqa: E402
 from report2_content3 import sec_content3  # noqa: E402
-from report2_content4 import sec_content4  # noqa: E402
+from report2_content4 import query_seconds, sec_content4  # noqa: E402
 from report2_theory import REFERENCES, sec_theory  # noqa: E402
 from treedb import config  # noqa: E402
 
@@ -83,7 +84,7 @@ def sec_scope(r: Report, ctx: dict):
         ["3 – hệ CSDL quản trị đặc trưng", "3.3 – 3.5", "Lược đồ SQLite 7 bảng, chuẩn hoá, 4 cấu trúc chỉ mục"],
         ["4a – sơ đồ khối, quy trình", "4.1", "Sơ đồ khối 2 giai đoạn, bảng vào/ra của 11 khối"],
         ["4b – kết quả trung gian", "4.2", "Giá trị đặc trưng, tính độ tương đồng từng bước, 4 ví dụ"],
-        ["4c – đánh giá", "4.3 – 4.5", "P@5, mAP@5 trên " + str(ctx["eval"]["n_queries"]) + " truy vấn, so sánh chỉ mục"],
+        ["4c – đánh giá", "4.3 – 4.5", "P@5, mAP@5 trên " + str(ctx["eval"]["n_queries"]) + " truy vấn (có và không tính ảnh cùng tác giả), 10 ảnh ngoài CSDL, so sánh chỉ mục"],
     ], widths=[4.6, 2.4, 9.0], caption="Ánh xạ yêu cầu đề bài với các mục của báo cáo", size=10.5)
 
 
@@ -94,12 +95,17 @@ def sec_conclusion(r: Report, ctx: dict):
     r.p(f"Nội dung 3: bốn bộ đặc trưng ({sum(f['dim'] for f in ctx['feature_sets'])} chiều) được trích rút tự động "
         f"cho toàn bộ {ctx['db']['images']} ảnh và quản trị trong CSDL SQLite theo mô hình lai, gồm siêu dữ liệu quan "
         "hệ, vector đặc trưng, thống kê chuẩn hoá, bốn cấu trúc chỉ mục đa chiều và nhật ký truy vấn.")
-    r.p(f"Nội dung 4: hệ thống nhận một ảnh cây mới và trả về {ev['k']} ảnh giống nhất trong khoảng 1 giây. Mọi giá "
-        "trị trung gian đều được lưu và đã được kiểm tra lại bằng tính tay. Trên "
+    _, t_max, _ = query_seconds(ctx)
+    r.p(f"Nội dung 4: hệ thống nhận một ảnh cây mới và trả về {ev['k']} ảnh giống nhất trong chưa đầy "
+        f"{vn(t_max, 1)} giây trên CPU. Mọi giá trị trung gian đều được lưu và đã được kiểm tra lại bằng tính tay. Trên "
         f"{ev['n_queries']} truy vấn leave-one-out, cấu hình kết hợp đạt P@{ev['k']} = {f3(comb['p_at_k'])} và "
-        f"mAP@{ev['k']} = {f3(comb['ap_at_k'])}, gấp {comb['p_at_k'] / ev['random_baseline']['p_at_k']:.1f} lần "
-        f"ngẫu nhiên. Cây k-d giữ {100 * be['kdtree']['recall_vs_linear']:.0f}% kết quả của quét tuyến tính với "
-        f"thời gian xếp hạng giảm khoảng {be['linear']['ms_per_query'] / be['kdtree']['ms_per_query']:.0f} lần.")
+        f"mAP@{ev['k']} = {f3(comb['ap_at_k'])}, gấp {vn(comb['p_at_k'] / ev['random_baseline']['p_at_k'], 1)} lần "
+        f"ngẫu nhiên; khi loại ảnh cùng tác giả (thường là cùng một cây) P@{ev['k']} còn "
+        f"{f3(comb['p_at_k_other_author'])}, vẫn gấp "
+        f"{vn(comb['p_at_k_other_author'] / ev['random_baseline']['p_at_k_other_author'], 1)} lần ngẫu nhiên. Trên "
+        f"{ev['holdout']['n_genus_present']} ảnh truy vấn ngoài CSDL có chi trong CSDL, P@{ev['k']} = "
+        f"{f3(ev['holdout']['p_at_k_present'])}. Cây k-d giữ {vn(100 * be['kdtree']['recall_vs_linear'], 0)}% kết quả của quét tuyến tính với "
+        f"thời gian xếp hạng giảm khoảng {vn(be['linear']['ms_per_query'] / be['kdtree']['ms_per_query'], 0)} lần.")
     r.p("Kế hoạch cho buổi demo: chạy giao diện web Streamlit (tải ảnh lên, chọn chỉ mục, trọng số, bộ lọc, phản "
         "hồi liên quan) và dòng lệnh scripts/query.py; chuẩn bị thêm ảnh cây chụp thực tế để thử với ảnh ngoài "
         "nguồn Wikimedia Commons.")
@@ -129,6 +135,6 @@ def build(ctx: dict, toc_entries=None, pages=None):
 
 if __name__ == "__main__":
     out, pdf = r1.build_with_toc(load_context(), build)  # muc luc co so trang, cung quy trinh Bao cao 1
-    print(f"[docx] {out} ({out.stat().st_size / 1024:.0f} KB)")
+    print(f"[docx] {out} ({vn(out.stat().st_size / 1024, 0)} KB)")
     if pdf:
-        print(f"[pdf] {pdf} ({pdf.stat().st_size / 1024:.0f} KB)")
+        print(f"[pdf] {pdf} ({vn(pdf.stat().st_size / 1024, 0)} KB)")

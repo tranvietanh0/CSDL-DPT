@@ -104,6 +104,13 @@ def get_images(conn, ids: list[int]) -> dict[int, dict]:
     return {int(r["image_id"]): dict(r) for r in conn.execute(q, [int(i) for i in ids])}
 
 
+def image_file(rec: dict) -> Path:
+    """Tep anh cua mot ban ghi: duong dan luu trong CSDL neu con dung, neu khong (CSDL tao tren may khac)
+    thi ghep lai tu thu muc anh da tach nen cua repo hien tai."""
+    p = Path(str(rec.get("path") or ""))
+    return p if p.is_file() else config.NOBG_DIR / str(rec["filename"])
+
+
 def list_images(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM images ORDER BY image_id")]
 

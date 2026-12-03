@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -833,13 +835,33 @@ def build(ctx: dict) -> Path:
     return r.save(OUT_DOCX)
 
 
+WORD_PDF_PS = """$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject Word.Application
+$w.Visible = $false
+$w.DisplayAlerts = 0
+try {
+    $d = $w.Documents.Open($env:DOCX_IN, $false, $true)
+    $d.ExportAsFixedFormat($env:PDF_OUT, 17)
+    $d.Close(0)
+} finally { $w.Quit() }"""
+
+
 def to_pdf(docx: Path) -> Path | None:
-    if not SOFFICE.exists():
-        print("[pdf] khong tim thay LibreOffice; bo qua chuyen PDF")
-        return None
-    subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(docx.parent), str(docx)],
-                   check=True, capture_output=True, timeout=300)
+    """docx -> pdf bang LibreOffice; neu khong co thi dung Microsoft Word (Windows, qua PowerShell COM)."""
     pdf = docx.with_suffix(".pdf")
+    if SOFFICE.exists():
+        subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(docx.parent), str(docx)],
+                       check=True, capture_output=True, timeout=300)
+    elif sys.platform == "win32" and shutil.which("powershell"):
+        env = {**os.environ, "DOCX_IN": str(docx.resolve()), "PDF_OUT": str(pdf.resolve())}
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", WORD_PDF_PS],
+                              env=env, capture_output=True, text=True, timeout=300)
+        if proc.returncode != 0:
+            print(f"[pdf] Word khong chuyen duoc PDF: {(proc.stderr or proc.stdout).strip()[-300:]}")
+            return None
+    else:
+        print("[pdf] khong tim thay LibreOffice hay Microsoft Word; bo qua chuyen PDF")
+        return None
     return pdf if pdf.exists() else None
 
 

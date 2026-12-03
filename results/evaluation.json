@@ -13,9 +13,11 @@
     "Tilia": 10,
     "Vachellia": 8
   },
+  "n_queries_with_same_author": 187,
   "random_baseline": {
     "p_at_k": 0.0676023420892331,
-    "group_p_at_k": 0.33282778682512654
+    "group_p_at_k": 0.33282778682512654,
+    "p_at_k_other_author": 0.05341266593389247
   },
   "feature_sets": {
     "color": {
@@ -23,7 +25,8 @@
       "p_at_1": 0.4163424124513619,
       "ap_at_k": 0.47826415910073483,
       "group_p_at_k": 0.5369649805447472,
-      "ms_per_query": 6.894532684870934,
+      "ms_per_query": 4.173951361870295,
+      "p_at_k_other_author": 0.11595330739299611,
       "n_queries": 257,
       "weights": {
         "color": 1.0,
@@ -38,7 +41,8 @@
       "p_at_1": 0.19455252918287938,
       "ap_at_k": 0.2648940769563338,
       "group_p_at_k": 0.45214007782101157,
-      "ms_per_query": 6.986165369619844,
+      "ms_per_query": 4.1937591439702,
+      "p_at_k_other_author": 0.08560311284046693,
       "n_queries": 257,
       "weights": {
         "color": 0.0,
@@ -53,7 +57,8 @@
       "p_at_1": 0.26848249027237353,
       "ap_at_k": 0.3721952010376136,
       "group_p_at_k": 0.5369649805447468,
-      "ms_per_query": 6.652317509727357,
+      "ms_per_query": 4.366512451358427,
+      "p_at_k_other_author": 0.10116731517509728,
       "n_queries": 257,
       "weights": {
         "color": 0.0,
@@ -68,7 +73,8 @@
       "p_at_1": 0.4591439688715953,
       "ap_at_k": 0.5077658884565499,
       "group_p_at_k": 0.5665369649805452,
-      "ms_per_query": 7.105171206182572,
+      "ms_per_query": 4.388721011674332,
+      "p_at_k_other_author": 0.1517509727626459,
       "n_queries": 257,
       "weights": {
         "color": 0.0,
@@ -83,7 +89,8 @@
       "p_at_1": 0.4669260700389105,
       "ap_at_k": 0.528604626026805,
       "group_p_at_k": 0.6225680933852138,
-      "ms_per_query": 6.795093385232721,
+      "ms_per_query": 4.335674708173475,
+      "p_at_k_other_author": 0.17198443579766537,
       "n_queries": 257,
       "weights": {
         "color": 0.4,
@@ -98,7 +105,8 @@
       "p_at_1": 0.5136186770428015,
       "ap_at_k": 0.5697200605274533,
       "group_p_at_k": 0.6241245136186773,
-      "ms_per_query": 5.3789645912676525,
+      "ms_per_query": 3.9233276264565693,
+      "p_at_k_other_author": 0.17821011673151751,
       "n_queries": 257,
       "weights": {
         "color": 0.3,
@@ -108,12 +116,29 @@
       },
       "backend": "linear"
     },
+    "combined(equal)": {
+      "p_at_k": 0.3447470817120631,
+      "p_at_1": 0.49416342412451364,
+      "ap_at_k": 0.5592466493731086,
+      "group_p_at_k": 0.6256809338521399,
+      "ms_per_query": 3.8685116731513705,
+      "p_at_k_other_author": 0.17042801556420234,
+      "n_queries": 257,
+      "weights": {
+        "color": 0.25,
+        "shape": 0.25,
+        "texture": 0.25,
+        "deep": 0.25
+      },
+      "backend": "linear"
+    },
     "color+shape": {
       "p_at_k": 0.2809338521400784,
       "p_at_1": 0.4280155642023346,
       "ap_at_k": 0.49373108517077396,
       "group_p_at_k": 0.5984435797665372,
-      "ms_per_query": 5.500637354276683,
+      "ms_per_query": 3.7930887159505264,
+      "p_at_k_other_author": 0.15408560311284045,
       "n_queries": 257,
       "weights": {
         "color": 0.5,
@@ -128,7 +153,8 @@
       "p_at_1": 0.42023346303501946,
       "ap_at_k": 0.48629485516645027,
       "group_p_at_k": 0.5712062256809335,
-      "ms_per_query": 5.3554112841338934,
+      "ms_per_query": 4.01510739299706,
+      "p_at_k_other_author": 0.14007782101167315,
       "n_queries": 257,
       "weights": {
         "color": 0.0,
@@ -143,7 +169,8 @@
       "p_at_1": 0.49416342412451364,
       "ap_at_k": 0.5557987462170342,
       "group_p_at_k": 0.5922178988326844,
-      "ms_per_query": 4.945350972825031,
+      "ms_per_query": 3.9367147859918967,
+      "p_at_k_other_author": 0.15797665369649802,
       "n_queries": 257,
       "weights": {
         "color": 0.25,
@@ -160,7 +187,7 @@
       "p_at_1": 0.5266666666666666,
       "ap_at_k": 0.5831574074074074,
       "group_p_at_k": 0.6346666666666668,
-      "ms_per_query": 4.937593333112697,
+      "ms_per_query": 3.7836386666701096,
       "n_queries": 150,
       "weights": {
         "color": 0.3,
@@ -176,7 +203,7 @@
       "p_at_1": 0.52,
       "ap_at_k": 0.5797777777777778,
       "group_p_at_k": 0.6173333333333336,
-      "ms_per_query": 0.4784086668708672,
+      "ms_per_query": 0.4597286666709503,
       "n_queries": 150,
       "weights": {
         "color": 0.3,
@@ -192,7 +219,7 @@
       "p_at_1": 0.5,
       "ap_at_k": 0.5690833333333334,
       "group_p_at_k": 0.6093333333333335,
-      "ms_per_query": 1.322104666614905,
+      "ms_per_query": 1.1339286666770931,
       "n_queries": 150,
       "weights": {
         "color": 0.3,
@@ -208,7 +235,7 @@
       "p_at_1": 0.38666666666666666,
       "ap_at_k": 0.47537037037037055,
       "group_p_at_k": 0.5906666666666668,
-      "ms_per_query": 0.9576226666104048,
+      "ms_per_query": 1.2820306666738663,
       "n_queries": 150,
       "weights": {
         "color": 0.3,
@@ -224,7 +251,7 @@
       "p_at_1": 0.5333333333333333,
       "ap_at_k": 0.5779166666666666,
       "group_p_at_k": 0.6146666666666667,
-      "ms_per_query": 1.094732000104462,
+      "ms_per_query": 0.9536846666621083,
       "n_queries": 150,
       "weights": {
         "color": 0.3,
@@ -236,14 +263,196 @@
       "recall_vs_linear": 0.8506666666666667
     }
   },
+  "index_recall": {
+    "n_queries": 150,
+    "pool": 60,
+    "big_pool": 150,
+    "pca_dim": 32,
+    "kdtree_exact": 1.0,
+    "rtree_exact": 1.0,
+    "recall_pca": 0.905333333333333,
+    "recall_full_embedding": 0.9519999999999998,
+    "recall_pca_big_pool": 0.9946666666666666
+  },
   "feedback": {
     "n_queries": 150,
     "p_at_k_before": 0.36133333333333334,
     "p_at_k_after": 0.48133333333333334,
+    "p_at_k_before_residual": 0.20400000000000001,
+    "p_at_k_after_residual": 0.26666666666666666,
     "alpha_beta_gamma": [
       1.0,
       0.75,
       0.25
     ]
+  },
+  "holdout": {
+    "n_queries": 10,
+    "n_genus_present": 9,
+    "queries": [
+      {
+        "filename": "query_01.jpg",
+        "genus": "Betula",
+        "n_genus_in_db": 25,
+        "n_same_author_in_db": 0,
+        "p_at_k": 0.0,
+        "p_at_k_other_author": 0.0,
+        "n_unlabeled": 0,
+        "top_genera": [
+          "Quercus",
+          "Juglans",
+          "Juglans",
+          "Quercus",
+          "Juglans"
+        ]
+      },
+      {
+        "filename": "query_02.jpg",
+        "genus": "Alnus",
+        "n_genus_in_db": 12,
+        "n_same_author_in_db": 93,
+        "p_at_k": 0.2,
+        "p_at_k_other_author": 0.0,
+        "n_unlabeled": 0,
+        "top_genera": [
+          "Alnus",
+          "Quercus",
+          "Quercus",
+          "Quercus",
+          "Quercus"
+        ]
+      },
+      {
+        "filename": "query_03.jpg",
+        "genus": "Populus",
+        "n_genus_in_db": 61,
+        "n_same_author_in_db": 93,
+        "p_at_k": 1.0,
+        "p_at_k_other_author": 0.0,
+        "n_unlabeled": 0,
+        "top_genera": [
+          "Populus",
+          "Populus",
+          "Populus",
+          "Populus",
+          "Populus"
+        ]
+      },
+      {
+        "filename": "query_04.jpg",
+        "genus": "Betula",
+        "n_genus_in_db": 25,
+        "n_same_author_in_db": 0,
+        "p_at_k": 0.2,
+        "p_at_k_other_author": 0.2,
+        "n_unlabeled": 3,
+        "top_genera": [
+          "Betula",
+          "",
+          "Quercus",
+          "",
+          ""
+        ]
+      },
+      {
+        "filename": "query_05.jpg",
+        "genus": "Pinus",
+        "n_genus_in_db": 46,
+        "n_same_author_in_db": 0,
+        "p_at_k": 0.6,
+        "p_at_k_other_author": 0.6,
+        "n_unlabeled": 1,
+        "top_genera": [
+          "Pinus",
+          "",
+          "Pinus",
+          "Pinus",
+          "Populus"
+        ]
+      },
+      {
+        "filename": "query_06.jpg",
+        "genus": "Juglans",
+        "n_genus_in_db": 33,
+        "n_same_author_in_db": 0,
+        "p_at_k": 0.6,
+        "p_at_k_other_author": 0.6,
+        "n_unlabeled": 0,
+        "top_genera": [
+          "Juglans",
+          "Juglans",
+          "Quercus",
+          "Quercus",
+          "Juglans"
+        ]
+      },
+      {
+        "filename": "query_07.jpg",
+        "genus": "Quercus",
+        "n_genus_in_db": 57,
+        "n_same_author_in_db": 58,
+        "p_at_k": 0.0,
+        "p_at_k_other_author": 0.2,
+        "n_unlabeled": 4,
+        "top_genera": [
+          "",
+          "",
+          "",
+          "",
+          "Populus"
+        ]
+      },
+      {
+        "filename": "query_08.jpg",
+        "genus": "Populus",
+        "n_genus_in_db": 61,
+        "n_same_author_in_db": 0,
+        "p_at_k": 0.4,
+        "p_at_k_other_author": 0.4,
+        "n_unlabeled": 2,
+        "top_genera": [
+          "",
+          "Populus",
+          "Populus",
+          "Quercus",
+          ""
+        ]
+      },
+      {
+        "filename": "query_09.jpg",
+        "genus": "Vachellia",
+        "n_genus_in_db": 8,
+        "n_same_author_in_db": 3,
+        "p_at_k": 0.2,
+        "p_at_k_other_author": 0.2,
+        "n_unlabeled": 2,
+        "top_genera": [
+          "",
+          "",
+          "Bombax",
+          "Juglans",
+          "Vachellia"
+        ]
+      },
+      {
+        "filename": "query_10.jpg",
+        "genus": "Samanea",
+        "n_genus_in_db": 0,
+        "n_same_author_in_db": 1,
+        "p_at_k": 0.0,
+        "p_at_k_other_author": 0.0,
+        "n_unlabeled": 3,
+        "top_genera": [
+          "",
+          "Populus",
+          "",
+          "",
+          "Juglans"
+        ]
+      }
+    ],
+    "p_at_k": 0.32,
+    "p_at_k_present": 0.35555555555555557,
+    "p_at_k_other_author_present": 0.24444444444444446
   }
 }
