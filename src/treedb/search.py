@@ -1,9 +1,8 @@
-"""He thong tim kiem anh tuong dong (giai doan truc tuyen - online).
+"""Tìm ảnh tương đồng theo nội dung và trả về các giá trị trung gian.
 
-Quy trinh mot truy van (slide bai 1, tr.26-28):
-  anh vao -> chuan hoa (nhu CSDL) -> tach nen (cay tren nen trang, nhu CSDL) -> trich rut dac trung (cung cach voi CSDL)
-        -> chon ung vien (linear / kd-tree / k-means) -> tinh khoang cach tung bo -> chuan hoa
-        -> ket hop theo trong so -> do tuong dong = 1/(1+D) -> xep hang giam dan -> top-K.
+Chuẩn hóa ảnh, tách nền và trích đặc trưng như khi dựng CSDL.
+Chọn ứng viên, tính khoảng cách từng bộ, kết hợp theo trọng số và trả về top-K.
+Searcher phục vụ giao diện web, dòng lệnh, đánh giá và tạo hình báo cáo.
 """
 from __future__ import annotations
 
@@ -18,15 +17,19 @@ from .feedback import apply_feedback
 from .index import INDEX_QUADTREE, INDEX_RTREE, FeatureSpace, KDTreeIndex, KMeansIndex, SpatialIndex
 from .segment import remove_background
 
+# Quét toàn bộ hoặc chọn ứng viên bằng một trong bốn chỉ mục.
 BACKENDS = ("linear", "kdtree", "rtree", "quadtree", "kmeans")
-FILTER_FIELDS = ("genus", "group_label", "license")   # loc theo sieu du lieu quan he (slide bai 11, tr.3)
+FILTER_FIELDS = ("genus", "group_label", "license")   # Các trường siêu dữ liệu được phép dùng làm bộ lọc.
+# Các khối biểu đồ được chuẩn hóa lại sau khi áp dụng Rocchio.
 HIST_BLOCKS = {"hsv_grid", "hsv_fg", "hsv_cum", "pwh"}
 
 
+# Đổi khoảng cách thành điểm tương đồng. D bằng 0 cho điểm 1.
 def similarity_from_distance(d: np.ndarray | float):
     return 1.0 / (1.0 + d)
 
 
+# Nạp vector vào bộ nhớ khi tạo bộ tìm kiếm. Chỉ mục được nạp ở lần dùng đầu.
 class Searcher:
     def __init__(self, conn=None, sets: list[str] | None = None, weights: dict | None = None):
         self.conn = conn or db.connect()
@@ -36,7 +39,7 @@ class Searcher:
         self._spatial: dict[str, SpatialIndex] = {}
         self._meta: dict[int, dict] | None = None
 
-    # ---- chi muc (nap luoi) -----------------------------------------------------------
+    # Nạp chỉ mục theo nhu cầu.
     @property
     def kd(self) -> KDTreeIndex:
         if self._kd is None:
@@ -61,9 +64,10 @@ class Searcher:
         return self._meta
 
     def filter_values(self) -> dict[str, list[str]]:
-        """Cac gia tri co the loc cho tung truong sieu du lieu (dung cho giao dien)."""
+        """Liệt kê các giá trị có thể chọn trong bộ lọc giao diện."""
         return {f: sorted({str(m.get(f) or "") for m in self.meta.values()} - {""}) for f in FILTER_FIELDS}
 
+    # Giữ các ứng viên thỏa điều kiện siêu dữ liệu.
     def _match(self, rows: np.ndarray, filters: dict | None) -> np.ndarray:
         if not filters:
             return rows
@@ -71,16 +75,17 @@ class Searcher:
                                        for f, vals in filters.items())]
         return np.array(keep, dtype=int)
 
-    # ---- truy van --------------------------------------------------------------------
+    # Xử lý truy vấn.
     def query(self, image, top_k: int = config.TOP_K, backend: str = "linear", weights: dict | None = None,
               exclude_ids: set[int] | None = None, log: bool = True, filters: dict | None = None) -> dict:
-        """image: duong dan anh hoac mang RGB uint8. Tra ve dict ket qua kem cac gia tri trung gian."""
+        """Nhận đường dẫn ảnh hoặc mảng RGB uint8 và trả về kết quả kèm dữ liệu trung gian."""
         t_all = time.perf_counter()
         timing: dict[str, float] = {}
         if weights:
             self.space.set_weights(weights)
 
         t0 = time.perf_counter()
+        # Đọc và chuẩn hóa nếu đầu vào là đường dẫn. Với mảng, chỉ ép kiểu uint8.
         if isinstance(image, (str, Path)):
             path, rgb = str(image), load_rgb(image)
         else:
@@ -88,14 +93,17 @@ class Searcher:
         timing["load_normalize"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
+        # Tách nền bằng hàm dùng chung với bước dựng CSDL.
         orig = rgb
         rgb, mask, cut, _ = remove_background(orig)
         timing["remove_background"] = (time.perf_counter() - t0) * 1000
 
+        # Trích các bộ đang dùng, với mặt nạ hình bao cho hình dạng và mặt nạ điểm ảnh cho màu, kết cấu.
         feats_full, t_ext = extract_all(rgb, mask, sets=self.space.sets, with_timing=True, pixel_mask=cut)
         timing.update({f"extract_{k}": v for k, v in t_ext.items()})
         feats = {s: v for s, (v, _) in feats_full.items()}
 
+        # Chọn ứng viên, tính khoảng cách và gắn thông tin trung gian để hiển thị.
         result = self._rank(feats, top_k, backend, exclude_ids, timing, filters)
         result.update({
             "query": {"path": path, "original": orig, "rgb": rgb, "mask": mask, "mask_coverage": float(mask.mean()),
@@ -103,6 +111,7 @@ class Searcher:
                                    for s, (v, lay) in feats_full.items()}},
         })
         result["timing_ms"]["total"] = (time.perf_counter() - t_all) * 1000
+        # Ghi nhật ký nếu bên gọi bật log.
         if log:
             db.log_query(self.conn, path, backend, self.space.weights, top_k,
                          [{"rank": r["rank"], "image_id": r["image_id"], "similarity": r["similarity"]}
@@ -112,10 +121,12 @@ class Searcher:
     def query_by_id(self, image_id: int, top_k: int = config.TOP_K, backend: str = "linear",
                     weights: dict | None = None, exclude_self: bool = True, filters: dict | None = None,
                     exclude_ids: set[int] | None = None) -> dict:
-        """Truy van bang mot anh da co trong CSDL (dung dac trung da luu) - phuc vu danh gia.
-        exclude_ids: cac anh khac can loai khoi ket qua (vd. anh cung tac gia)."""
+        """Truy vấn bằng đặc trưng đã lưu của một ảnh trong CSDL.
+        exclude_ids cho phép bỏ thêm ảnh, chẳng hạn ứng viên cùng tác giả khi đánh giá.
+        """
         if weights:
             self.space.set_weights(weights)
+        # Mặc định bỏ chính ảnh truy vấn để đánh giá theo cách bỏ-một.
         row = self.space.pos[int(image_id)]
         feats = {s: self.space.X[s][row] for s in self.space.sets}
         excl = ({int(image_id)} if exclude_self else set()) | set(exclude_ids or ())
@@ -126,7 +137,8 @@ class Searcher:
 
     def refine(self, result: dict, relevant_ids: list[int], nonrelevant_ids: list[int], top_k: int = config.TOP_K,
                backend: str = "linear", exclude_ids: set[int] | None = None, filters: dict | None = None) -> dict:
-        """Truy van lai voi phan hoi lien quan (Rocchio) tu ket qua truoc do."""
+        """Xếp hạng lại bằng vector truy vấn đã cập nhật theo phản hồi Rocchio."""
+        # Dịch vector về các ảnh đánh dấu liên quan và ra xa các ảnh không liên quan.
         feats = {s: f["vector"] for s, f in result["query"]["features"].items()}
         new = apply_feedback(self.space, feats, relevant_ids, nonrelevant_ids, HIST_BLOCKS)
         out = self._rank(new, top_k, backend, exclude_ids, {}, filters)
@@ -135,7 +147,7 @@ class Searcher:
         out["feedback"] = {"relevant": list(map(int, relevant_ids)), "nonrelevant": list(map(int, nonrelevant_ids))}
         return out
 
-    # ---- xep hang --------------------------------------------------------------------
+    # Chọn ứng viên và xếp hạng.
     def _rank(self, feats: dict, top_k: int, backend: str, exclude_ids: set[int] | None, timing: dict,
               filters: dict | None = None) -> dict:
         if backend not in BACKENDS:
@@ -143,8 +155,10 @@ class Searcher:
         t0 = time.perf_counter()
         index_info: dict = {}
         n_all = len(self.space.ids)
+        # Quét tuyến tính xét toàn bộ CSDL. Chỉ mục trả về tập ứng viên nhỏ hơn.
+        # Tăng kích thước tập ứng viên nếu bộ lọc siêu dữ liệu làm thiếu kết quả.
         pool = config.CANDIDATE_POOL + (len(exclude_ids) if exclude_ids else 0)
-        while True:   # co bo loc: noi rong tap ung vien cho toi khi du top_k anh thoa man (hoac het CSDL)
+        while True:   # Dừng khi đã đủ kết quả theo bộ lọc hoặc đã xét hết CSDL.
             rows, index_info = self._candidates(backend, feats, pool)
             rows = self._match(rows, filters)
             if not filters or backend == "linear" or len(rows) >= top_k + len(exclude_ids or ()) or pool >= n_all:
@@ -156,12 +170,14 @@ class Searcher:
         timing["candidates"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
+        # Tính D cho từng ứng viên, sắp tăng dần và lấy top_k.
         dist = self.space.combined_distances(feats, rows)
         order = np.argsort(dist["combined"], kind="stable")[:top_k]
         timing["distance_rank"] = (time.perf_counter() - t0) * 1000
 
         ids = [int(self.space.ids[rows[o]]) for o in order]
         meta = db.get_images(self.conn, ids)
+        # Kèm khoảng cách thô, khoảng cách chuẩn hóa và đóng góp của mỗi bộ trong kết quả.
         results = []
         for rank, o in enumerate(order, start=1):
             iid = int(self.space.ids[rows[o]])
@@ -182,6 +198,7 @@ class Searcher:
                 "all_distances": {"rows": rows, "combined": dist["combined"]}}
 
 
+    # Trả về các vị trí hàng ứng viên và thông tin phục vụ giải thích chỉ mục.
     def _candidates(self, backend: str, feats: dict, pool: int) -> tuple[np.ndarray, dict]:
         if backend == "linear":
             return np.arange(len(self.space.ids)), {}
@@ -201,7 +218,7 @@ class Searcher:
 
 
 def explain(result: dict) -> str:
-    """Bang van ban mo ta ket qua truy van (dung cho CLI / bao cao)."""
+    """Định dạng kết quả thành bảng văn bản dùng trong dòng lệnh và báo cáo."""
     lines = []
     q = result.get("query", {})
     if "path" in q:
@@ -224,7 +241,7 @@ def explain(result: dict) -> str:
 
 
 def to_jsonable(result: dict) -> dict:
-    """Loai bo mang lon (anh, mask) de ghi JSON."""
+    """Bỏ các mảng lớn và đổi các giá trị đặc trưng sang dạng ghi được vào JSON."""
     out = {k: v for k, v in result.items() if k not in ("all_distances",)}
     q = dict(result.get("query", {}))
     for k in ("original", "rgb", "mask"):

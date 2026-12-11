@@ -1,16 +1,11 @@
-"""Danh gia he thong tim kiem (leave-one-out tren cac anh co nhan chi/loai).
+"""Đánh giá chất lượng tìm kiếm trên ảnh có nhãn chi bằng cách bỏ-một và truy vấn với ảnh giữ riêng.
 
-Do do:
-  P@K   : ti le anh trong top-K cung chi (genus) voi anh truy van
-  P@1   : anh dau tien co cung chi hay khong
-  AP@K  : average precision trong top-K (mAP = trung binh tren cac truy van)
-  P@K (nhom): ti le anh trong top-K cung nhom hinh thai (la rong / la kim)
-  P@K khac tac gia: nhu P@K nhung loai khoi ket qua moi anh cung tac gia voi anh truy van (thuong la cung mot cay,
-                    chup o goc khac) -> uoc luong do chinh xac khi tra cuu mot cay hoan toan moi
-So sanh: tung bo dac trung rieng le, ket hop, trong so deu; backend linear / kd-tree / cay R / cay tu phan / k-means
-(recall so voi linear, thoi gian, nguyen nhan mat recall); phan hoi lien quan mo phong (1 vong Rocchio, anh cung chi
-trong top-K = lien quan; do ca tren ket qua moi lan tren phan con lai chua danh dau); P@K tren cac anh truy van thu
-nam ngoai CSDL (data/queries).
+P@K là tỷ lệ ảnh cùng chi trong K kết quả đầu. P@1 chỉ xét hạng đầu.
+AP@K lấy trung bình precision tại các hạng có ảnh liên quan trong top-K, còn mAP lấy trung bình qua các truy vấn.
+Đo thêm P@K theo nhóm hình thái và P@K khi loại ứng viên cùng tác giả.
+
+So sánh các bộ đặc trưng, trọng số, phương án tìm kiếm và một vòng phản hồi Rocchio.
+Chạy python scripts/run_evaluation.py để ghi results/evaluation.json.
 """
 from __future__ import annotations
 
@@ -24,9 +19,11 @@ import numpy as np
 from . import config, db
 from .search import Searcher
 
+# Chọn làm truy vấn các ảnh thuộc chi có ít nhất 5 ảnh.
 MIN_PER_GENUS = 5
 
 
+# Lấy chi cây và nhóm hình thái cho từng ảnh. Chi có thể chưa được xác định.
 def _labels(conn):
     imgs = db.list_images(conn)
     genus = {int(r["image_id"]): (r.get("genus") or "") for r in imgs}
@@ -39,10 +36,13 @@ def _authors(conn) -> dict[int, str]:
 
 
 def same_author_ids(author: str, authors: dict[int, str]) -> set[int]:
-    """Anh trong CSDL cung tac gia (tac gia rong = khong ro -> khong loai gi)."""
+    """Trả về mã ảnh có cùng tên tác giả đã biết. Với tác giả trống, không loại ảnh nào."""
     return {i for i, a in authors.items() if a and a == author.strip()} if author.strip() else set()
 
 
+# Ảnh được tính là liên quan khi có cùng nhãn chi với ảnh truy vấn.
+# Tính tỷ lệ ảnh liên quan trong các kết quả đầu được trả về.
+# Lấy trung bình precision tại các hạng có kết quả liên quan.
 def _metrics(rows: list[dict], q_genus: str, q_group: str, k: int) -> dict:
     rel = [r["genus"] == q_genus for r in rows[:k]]
     grp = [r["group"] == q_group for r in rows[:k]]
@@ -59,6 +59,7 @@ def _metrics(rows: list[dict], q_genus: str, q_group: str, k: int) -> dict:
 def evaluate_config(searcher: Searcher, queries: list[int], genus: dict, group: dict, weights: dict,
                     backend: str = "linear", k: int = config.TOP_K, authors: dict[int, str] | None = None) -> dict:
     searcher.space.set_weights(weights)
+    # Lần lượt truy vấn từng ảnh có nhãn, bỏ chính ảnh đó và cộng dồn chỉ số.
     agg = Counter()
     t0 = time.perf_counter()
     per_query = {}
@@ -71,7 +72,7 @@ def evaluate_config(searcher: Searcher, queries: list[int], genus: dict, group: 
     n = max(len(queries), 1)
     out = {key: agg[key] / n for key in ("p_at_k", "p_at_1", "ap_at_k", "group_p_at_k")}
     out["ms_per_query"] = (time.perf_counter() - t0) * 1000 / n
-    if authors is not None:   # lan chay thu hai, khong tinh vao thoi gian
+    if authors is not None:   # Lượt tính khác tác giả được thực hiện riêng và không tính vào thời gian trên.
         other = []
         for qid in queries:
             res = searcher.query_by_id(qid, top_k=k, backend=backend,
@@ -86,13 +87,10 @@ def evaluate_config(searcher: Searcher, queries: list[int], genus: dict, group: 
 
 
 def evaluate_feedback(searcher, queries: list[int], genus: dict, k: int = config.TOP_K) -> dict:
-    """Mo phong nguoi dung: sau truy van dau, danh dau anh cung chi la lien quan, khac chi la khong lien quan,
-    truy van lai 1 lan bang Rocchio.
+    """Mô phỏng một lượt phản hồi, đánh dấu ảnh cùng chi là liên quan và áp dụng Rocchio.
 
-    p_at_k_before / after          : P@K cua top-K truoc / sau phan hoi (ket qua sau co the chua lai anh da danh dau).
-    p_at_k_before / after_residual : chi tinh anh CHUA duoc danh dau - truoc = hang K+1..2K cua truy van dau,
-                                     sau = top-K cua truy van moi khi loai moi anh da danh dau (cach do "residual
-                                     collection" chuan cho phan hoi lien quan, khong cong diem cho anh nguoi dung da thay).
+    Đo P@K trước và sau trên toàn bộ top-K. Phép đo có thể tính lại các ảnh đã đánh dấu.
+    Ở tập còn lại, dùng hạng K+1 đến 2K trước phản hồi và loại mọi ảnh đã thấy khỏi kết quả mới.
     """
     searcher.space.set_weights(config.DEFAULT_WEIGHTS)
     before, after, before_res, after_res = [], [], [], []
@@ -118,13 +116,12 @@ def evaluate_feedback(searcher, queries: list[int], genus: dict, k: int = config
 
 def index_recall_breakdown(searcher: Searcher, queries: list[int], k: int = config.TOP_K,
                            pool: int = config.CANDIDATE_POOL, big_pool: int = 150) -> dict:
-    """Vi sao chi muc khong giu 100% top-K cua quet tuyen tinh? Tach ba nguyen nhan:
-    - tree_exact : cay k-d / cay R co tra dung `pool` lang gieng gan nhat trong khong gian PCA cua chung khong
-                   (neu dung, cau truc cay khong lam mat ket qua);
-    - recall_pca / recall_full_embedding: ti le top-K cua D nam trong `pool` lang gieng Euclid tren PCA / tren khong
-                   gian nhung day du (khong PCA) - phan chenh lech do giam chieu, phan con lai do Euclid trong khong gian
-                   nhung chi xap xi D (D cong khoang cach L1 va cosine);
-    - recall_pca_big_pool: nhu recall_pca nhung lay `big_pool` ung vien."""
+    """Đo nguyên nhân mất độ phủ so với quét tuyến tính.
+
+    Kiểm tra cây k-d và cây R bằng quét toàn bộ trong cùng không gian PCA.
+    So sánh tỷ lệ top-K của D xuất hiện trong tập ứng viên trên PCA và trên không gian nhúng đầy đủ.
+    Tính thêm độ phủ khi tăng số ứng viên từ pool lên big_pool.
+    """
     searcher.space.set_weights(config.DEFAULT_WEIGHTS)
     E = searcher.space.embed_matrix()
     kd, rt = searcher.kd, searcher.spatial("rtree_pca")
@@ -155,8 +152,9 @@ def index_recall_breakdown(searcher: Searcher, queries: list[int], k: int = conf
 
 
 def evaluate_holdout(searcher: Searcher, genus_counts: Counter, authors: dict[int, str], k: int = config.TOP_K) -> dict:
-    """P@K tren cac anh truy van thu nam ngoai CSDL (data/queries): ca quy trinh truc tuyen (chuan hoa, tach nen,
-    trich rut), quet tuyen tinh, trong so mac dinh. Anh ket qua chua co nhan chi bi tinh la sai (can duoi)."""
+    """Đo P@K trên ảnh giữ riêng bằng toàn bộ luồng truy vấn, quét tuyến tính và trọng số mặc định.
+    Ảnh kết quả chưa có nhãn được tính là sai để lấy ước lượng cận dưới.
+    """
     if not config.QUERY_MANIFEST.exists():
         return {}
     searcher.space.set_weights(config.DEFAULT_WEIGHTS)
@@ -179,6 +177,7 @@ def evaluate_holdout(searcher: Searcher, genus_counts: Counter, authors: dict[in
             "p_at_k_other_author_present": mean(present, "p_at_k_other_author")}
 
 
+# Chạy các phép đánh giá và ghi results/evaluation.json.
 def run(k: int = config.TOP_K, n_backend_queries: int = 150, seed: int = 0) -> dict:
     conn = db.connect()
     searcher = Searcher(conn)
@@ -188,11 +187,11 @@ def run(k: int = config.TOP_K, n_backend_queries: int = 150, seed: int = 0) -> d
     eligible = sorted(g for g, c in counts.items() if c >= MIN_PER_GENUS)
     queries = sorted(i for i, g in genus.items() if g in eligible and i in searcher.space.pos)
     n_db = len(searcher.space.ids)
-    # co so ngau nhien: xac suat 1 anh ngau nhien cung chi voi truy van
+    # Đường cơ sở ngẫu nhiên là xác suất một ảnh chọn ngẫu nhiên có cùng chi.
     rand_p = float(np.mean([(counts[genus[q]] - 1) / (n_db - 1) for q in queries])) if queries else 0.0
     grp_counts = Counter(group[i] for i in searcher.space.ids.tolist())
     rand_grp = float(np.mean([(grp_counts[group[q]] - 1) / (n_db - 1) for q in queries])) if queries else 0.0
-    rand_other = []   # ngau nhien khi da loai anh cung tac gia
+    rand_other = []   # Tính lại đường cơ sở sau khi loại các ảnh cùng tác giả.
     for q in queries:
         same = same_author_ids(authors[q], authors) | {q}
         pool = n_db - len(same)
@@ -201,6 +200,7 @@ def run(k: int = config.TOP_K, n_backend_queries: int = 150, seed: int = 0) -> d
     n_same = sum(1 for q in queries if same_author_ids(authors[q], authors) - {q})
 
     sets = searcher.space.sets
+    # So sánh từng bộ, các tổ hợp và hai cấu hình trọng số mặc định hoặc bằng nhau.
     configs = {s: {s: 1.0} for s in sets}
     configs["handcrafted(color+shape+texture)"] = {"color": 0.4, "shape": 0.3, "texture": 0.3}
     configs["combined(default)"] = dict(config.DEFAULT_WEIGHTS)
@@ -223,7 +223,8 @@ def run(k: int = config.TOP_K, n_backend_queries: int = 150, seed: int = 0) -> d
               f"P@1={r['p_at_1']:.3f} mAP@{k}={r['ap_at_k']:.3f} nhom-P@{k}={r['group_p_at_k']:.3f}  "
               f"({r['ms_per_query']:.1f} ms/truy van)", flush=True)
 
-    # so sanh backend voi cau hinh mac dinh
+    # Giữ trọng số mặc định khi so sánh phương án tìm kiếm.
+    # So sánh năm cách chọn ứng viên trên mẫu 150 truy vấn với hạt giống cố định.
     rng = np.random.default_rng(seed)
     sub = sorted(rng.choice(queries, size=min(n_backend_queries, len(queries)), replace=False).tolist())
     base = evaluate_config(searcher, sub, genus, group, config.DEFAULT_WEIGHTS, "linear", k)
@@ -235,6 +236,7 @@ def run(k: int = config.TOP_K, n_backend_queries: int = 150, seed: int = 0) -> d
         except RuntimeError as e:
             print(f"[eval] {be}: {e}")
             continue
+        # Độ phủ so với quét tuyến tính là tỷ lệ giao nhau giữa hai tập top-K.
         overlap = [len(set(r["_top"][q]) & set(base["_top"][q])) / k for q in sub]
         r.pop("_top")
         r["recall_vs_linear"] = float(np.mean(overlap))

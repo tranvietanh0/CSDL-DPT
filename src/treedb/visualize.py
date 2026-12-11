@@ -1,4 +1,8 @@
-"""Ve hinh minh hoa cho bao cao: mau du lieu, phan doan, so do khoi, dac trung, ket qua truy van, danh gia."""
+"""Vẽ mẫu dữ liệu, phân đoạn, sơ đồ khối, đặc trưng và kết quả đánh giá.
+
+scripts/make_figures.py lưu các hình báo cáo bằng Matplotlib.
+Giao diện web dùng lại plot_query_features() để vẽ giá trị trung gian.
+"""
 from __future__ import annotations
 
 import csv
@@ -25,12 +29,13 @@ SET_TITLE_VI = {"color": "Màu sắc", "shape": "Hình dạng", "texture": "Kế
 
 
 class _CommaFormatter(ScalarFormatter):
-    """Nhan truc so theo cach viet Viet Nam: dau phay thap phan."""
+    """Định dạng nhãn trục số bằng dấu phẩy thập phân."""
 
     def __call__(self, x, pos=None):
         return super().__call__(x, pos).replace(".", ",")
 
 
+# Dùng dấu phẩy thập phân để thống nhất với báo cáo tiếng Việt.
 def _vi_decimal(fig):
     for ax in fig.axes:
         for axis in (ax.xaxis, ax.yaxis):
@@ -49,10 +54,11 @@ CONFIG_VI = {"color": "Màu sắc", "shape": "Hình dạng", "texture": "Kết c
 
 
 def _vn(x: float, nd: int) -> str:
-    """So thap phan theo quy uoc tieng Viet (dau phay)."""
+    """Định dạng số thập phân theo quy ước tiếng Việt."""
     return f"{x:.{nd}f}".replace(".", ",")
 
 
+# Tạo thư mục đích khi cần, lưu hình PNG và trả về đường dẫn.
 def _save(fig, out):
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -63,13 +69,13 @@ def _save(fig, out):
 
 
 # ---------------------------------------------------------------------------------------
-# 1. Bo du lieu
+# Bộ dữ liệu.
 # ---------------------------------------------------------------------------------------
 def plot_dataset_samples(out, n: int = 24, seed: int = 1, filenames: list[str] | None = None):
-    """Bang anh mau; filenames = danh sach anh chon san (vd. quality.REPORT_EXAMPLES), neu khong thi chon ngau nhien."""
+    """Ghép bảng ảnh mẫu từ danh sách filenames hoặc lấy mẫu ngẫu nhiên."""
     conn = db.connect()
-    in_db = {i["filename"] for i in db.list_images(conn)}    # chi anh qua cong kiem soat (co trong CSDL);
-    conn.close()                                             # images_nobg chua ca anh da bi loai
+    in_db = {i["filename"] for i in db.list_images(conn)}    # Lấy danh sách ảnh từ các bản ghi đã qua cổng kiểm soát.
+    conn.close()                                             # Thư mục ảnh tách nền còn chứa các ảnh bị loại sau bước phân đoạn.
     rows = [r for r in csv.DictReader(open(config.MANIFEST, encoding="utf-8")) if r["filename"] in in_db]
     if filenames:
         pos = {r["filename"]: i for i, r in enumerate(rows)}
@@ -91,12 +97,13 @@ def plot_dataset_samples(out, n: int = 24, seed: int = 1, filenames: list[str] |
     return _save(fig, out)
 
 
+# Vẽ thống kê chi, nhóm hình thái, giấy phép và tỷ lệ vùng cây.
 def plot_dataset_stats(conn, out):
     ids, C = db.get_feature_matrix(conn, "color")
     _, S = db.get_feature_matrix(conn, "shape")
     imgs = db.get_images(conn, ids.tolist())
     lay_c = {n: d for n, d in db.list_feature_sets(conn)[0]["layout"]} if False else None  # noqa: F841
-    # color: moments = 9 chieu cuoi (mean H,S,V ...)
+    # Chín chiều cuối của bộ màu là các moment của ba kênh HSV.
     mom = C[:, -9:]
     hue, sat, val = mom[:, 0] * 360, mom[:, 1], mom[:, 2]
     cov = np.array([imgs[int(i)].get("fg_coverage") or 0 for i in ids])
@@ -124,6 +131,7 @@ def plot_dataset_stats(conn, out):
     return _save(fig, out)
 
 
+# Minh họa lần lượt ảnh gốc, mặt nạ và ảnh đã tách nền.
 def plot_segmentation_examples(out, filenames: list[str]):
     fig, axes = plt.subplots(3, len(filenames), figsize=(2.6 * len(filenames), 8.0))
     for j, fn in enumerate(filenames):
@@ -144,16 +152,16 @@ def plot_segmentation_examples(out, filenames: list[str]):
 
 
 # ---------------------------------------------------------------------------------------
-# 2. So do khoi he thong
+# Sơ đồ khối hệ thống.
 # ---------------------------------------------------------------------------------------
 def _box(ax, x, y, w, h, text, fc="#e8f1fb", ec="#2a5d9f", fs=8.5):
-    """Khoi chu nhat bo goc; pad = 0 de khung ve dung (x, y, w, h), khong lan sang khoi ben canh."""
+    """Vẽ khối bo góc theo đúng khung tọa độ và kích thước đã cho."""
     ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.012", fc=fc, ec=ec, lw=1.3))
     ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, linespacing=1.25)
 
 
 def _arrow(ax, x1, y1, x2, y2, text="", fs=7, color="#333", ls="-"):
-    """Mui ten; nhan dat phia tren, giua hai dau mui ten (nam trong khoang trong giua hai khoi)."""
+    """Vẽ mũi tên với nhãn ở giữa, phía trên đoạn nối."""
     ax.add_patch(FancyArrowPatch((x1, y1), (x2, y2), arrowstyle="-|>", mutation_scale=12, lw=1.1, color=color,
                                  linestyle=ls, shrinkA=0, shrinkB=0))
     if text:
@@ -162,7 +170,7 @@ def _arrow(ax, x1, y1, x2, y2, text="", fs=7, color="#333", ls="-"):
 
 
 def _row(ax, x0, x1, y, h, specs, labels, fs=8.5):
-    """Xep cac khoi tren mot hang, khoang cach deu; tra ve [(x, w)] va ve mui ten + nhan giua cac khoi."""
+    """Xếp các khối cách đều trên một hàng, nối mũi tên và trả về vị trí, chiều rộng của mỗi khối."""
     widths = [w for w, *_ in specs]
     gap = (x1 - x0 - sum(widths)) / (len(specs) - 1)
     pos, x = [], x0
@@ -175,6 +183,7 @@ def _row(ax, x0, x1, y, h, specs, labels, fs=8.5):
     return pos
 
 
+# Vẽ hai giai đoạn gồm nạp CSDL và xử lý truy vấn cho yêu cầu 4a.
 def plot_block_diagram(out):
     fig, ax = plt.subplots(figsize=(15, 7.9))
     ax.set_xlim(0, 1)
@@ -182,7 +191,7 @@ def plot_block_diagram(out):
     ax.axis("off")
     blue, yellow, green, red = ("#e8f1fb", "#2a5d9f"), ("#fff2cc", "#b8860b"), ("#e2f0d9", "#3a7d2c"),         ("#fde9d9", "#c0504d")
 
-    # --- giai doan ngoai tuyen: khung 0.55-0.91, tieu de nam ngoai khung ---
+    # Khung giai đoạn ngoại tuyến, với tiêu đề nằm phía trên.
     ax.text(0.012, 0.925, "GIAI ĐOẠN NGOẠI TUYẾN (xây dựng CSDL)", fontsize=10.5, weight="bold", color="#1f4e79")
     ax.add_patch(FancyBboxPatch((0.01, 0.55), 0.98, 0.36, boxstyle="round,pad=0,rounding_size=0.01", fc="none",
                                 ec="#1f4e79", ls="--", lw=1))
@@ -203,7 +212,7 @@ def plot_block_diagram(out):
     ax.text(x6 - 0.008, 0.625, "→ feature_stats, indexes,\n    image_clusters", ha="right", va="center",
             fontsize=7, color="#333")
 
-    # --- giai doan truc tuyen: khung 0.03-0.49 ---
+    # Khung giai đoạn trực tuyến.
     ax.text(0.012, 0.505, "GIAI ĐOẠN TRỰC TUYẾN (truy vấn)", fontsize=10.5, weight="bold", color="#7b2d00")
     ax.add_patch(FancyBboxPatch((0.01, 0.03), 0.98, 0.46, boxstyle="round,pad=0,rounding_size=0.01", fc="none",
                                 ec="#7b2d00", ls="--", lw=1))
@@ -226,7 +235,7 @@ def plot_block_diagram(out):
     _box(ax, xr, yb, (0.975 - xr), hb, "Kết quả: 5 ảnh,\nđộ tương đồng, giá trị\ntrung gian; ghi query_log",
          *red, fs=7.5)
     _arrow(ax, xq5 + wq5 / 2, y2, xq5 + wq5 / 2, yb + hb)
-    # phan hoi lien quan: tu ket qua quay ve vector truy vay (Q2 -> Q3), duong vong ben duoi CSDL
+    # Vẽ đường phản hồi liên quan từ kết quả về vector truy vấn.
     fb, yl = "#c0504d", 0.06
     xs, xe = xr + (0.975 - xr) / 2, xq2 + wq2 / 2
     ax.plot([xs, xs, xe], [yb, yl, yl], color=fb, lw=1.2, ls="--")
@@ -238,8 +247,9 @@ def plot_block_diagram(out):
 
 
 # ---------------------------------------------------------------------------------------
-# 3. Dac trung cua mot anh (ket qua trung gian)
+# Giá trị đặc trưng của một ảnh.
 # ---------------------------------------------------------------------------------------
+# Vẽ các đặc trưng trung gian như HSV, lưới hình dạng, bề rộng theo dải và LBP.
 def plot_query_features(res: dict, out):
     q = res["query"]
     rgb, mask = q["rgb"], q["mask"]
@@ -312,6 +322,7 @@ def plot_query_features(res: dict, out):
     return _save(fig, out)
 
 
+# Ghép ảnh truy vấn với top-5 và biểu đồ đóng góp của từng bộ.
 def plot_query_result(res: dict, out):
     q = res["query"]
     rows = res["results"]
@@ -344,21 +355,22 @@ def plot_query_result(res: dict, out):
     for i, r in enumerate(rows):
         ax.text(i, bottom[i] + 0.015 * bottom.max(), f"D = {_vn(r['distance'], 3)}", ha="center", va="bottom",
                 fontsize=8)
-    ax.set_ylim(0, bottom.max() * 1.15)          # chua cho nhan D tren dinh cot
+    ax.set_ylim(0, bottom.max() * 1.15)          # Chừa khoảng trống cho nhãn D trên đỉnh cột.
     ax.set_xlim(-0.6, n - 0.4)
     ax.set_xticks(x)
     ax.set_xticklabels([f"#{r['rank']}" for r in rows])
     ax.set_ylabel("D = Σ wₛ·dₛ/scaleₛ")
     ax.set_title(f"Đóng góp của từng bộ đặc trưng vào khoảng cách ({BACKEND_VI.get(res['backend'], res['backend'])}, "
                  f"ứng viên {res['n_candidates']}/{res['n_database']})", fontsize=9)
-    ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.005, 1.0), borderaxespad=0)   # ngoai vung ve
+    ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.005, 1.0), borderaxespad=0)   # Đặt chú giải ngoài vùng vẽ.
     ax.grid(axis="y", alpha=0.3)
     return _save(fig, out)
 
 
 # ---------------------------------------------------------------------------------------
-# 4. Danh gia va phan cum
+# Đánh giá và phân cụm.
 # ---------------------------------------------------------------------------------------
+# Vẽ P@5 theo bộ đặc trưng và phương án tìm kiếm từ kết quả đánh giá.
 def plot_evaluation(report: dict, out):
     fs = report["feature_sets"]
     names = list(fs)
@@ -402,6 +414,7 @@ def plot_evaluation(report: dict, out):
     return _save(fig, out)
 
 
+# Chiếu các cụm K-means lên hai thành phần PCA đầu và kèm ảnh đại diện.
 def plot_clusters(conn, out):
     from .index import FeatureSpace, KDTreeIndex, KMeansIndex
     space = FeatureSpace(conn)
@@ -428,7 +441,7 @@ def plot_clusters(conn, out):
 
 
 def plot_feature_dims(conn, out):
-    """Moi bo dac trung mot o: moi khoi la mot thanh ngang (do dai = so chieu), ten khoi o truc, so chieu o dau thanh."""
+    """Vẽ mỗi bộ ở một ô, mỗi khối thành thanh ngang có độ dài bằng số chiều."""
     fs = db.list_feature_sets(conn)
     colors = {"color": "#4c9a2a", "shape": "#b04a9a", "texture": "#b8860b", "deep": "#2a7fbf"}
     metric_vi = {"l1": "L1", "l2": "L2 (z-score)", "cosine": "cosine"}
@@ -454,5 +467,6 @@ def plot_feature_dims(conn, out):
     return _save(fig, out)
 
 
+# Đọc báo cáo đánh giá từ JSON.
 def load_report(path=None) -> dict:
     return json.loads(Path(path or config.RESULTS_DIR / "evaluation.json").read_text(encoding="utf-8"))

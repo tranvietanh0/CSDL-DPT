@@ -1,10 +1,10 @@
-"""Sinh Bao cao 2 (20%, han nop 03/12/2026): noi dung 3 va 4 cua de bai nhom 27.
+"""Sinh Báo cáo 2 cho nội dung 3 và 4 của đề bài nhóm 27.
 
-    python scripts/build_report2.py   -> docs/BaoCao2_Nhom27_NoiDung3-4.docx (+ .pdf neu co LibreOffice)
-
-Cung khuon voi Bao cao 1 (build_report1.py): bia PTIT, phan cong, muc luc co so trang.
-Moi so lieu doc tu data/, db/ va results/; vi du tinh tay o muc 4.2 duoc tinh lai tu CSDL va doi chieu.
+Chạy python scripts/build_report2.py để tạo Word và PDF trong docs/.
+Dùng lại mẫu bìa và mục lục của Báo cáo 1. Ví dụ ở mục 4.2 được tính lại từ CSDL để đối chiếu.
 """
+# Tạo Báo cáo 2 về hệ quản trị đặc trưng và hệ thống truy vấn.
+# Ghép mục lý thuyết, nội dung 3 và nội dung 4, rồi dùng lại bìa và mục lục của Báo cáo 1.
 from __future__ import annotations
 
 import sys
@@ -24,7 +24,7 @@ from treedb import config  # noqa: E402
 OUT_DOCX = config.ROOT / "docs" / "BaoCao2_Nhom27_NoiDung3-4.docx"
 
 DANG, TU, VANH = (m[0] for m in GROUP["members"])
-# (cong viec, sinh vien thuc hien, thoi han) - sua o day neu phan cong thuc te khac
+# Mỗi mục ghi công việc, người thực hiện và thời hạn.
 TASKS = [
     ("Đọc lại slide bài 4–8 và 11, đối chiếu kiến trúc, mô hình dữ liệu, siêu dữ liệu với thiết kế hệ thống", VANH,
      "27/10/2026"),
@@ -117,7 +117,7 @@ def sec_references(r: Report):
 
 
 def build(ctx: dict, toc_entries=None, pages=None):
-    r = Report(layout="report2")  # dan trang giong ban da nop (33 trang)
+    r = Report(layout="report2")  # Dàn trang theo bố cục của bản báo cáo đã nộp.
     r.page_numbers()
     cover(r, ctx, title="BÁO CÁO", note="Báo cáo lần 2 – Nội dung 3 và 4")
     r1.sec_assignment(r, TASKS)
@@ -134,7 +134,7 @@ def build(ctx: dict, toc_entries=None, pages=None):
 
 
 if __name__ == "__main__":
-    out, pdf = r1.build_with_toc(load_context(), build)  # muc luc co so trang, cung quy trinh Bao cao 1
+    out, pdf = r1.build_with_toc(load_context(), build)  # Tính số trang cho mục lục theo cùng quy trình với Báo cáo 1.
     print(f"[docx] {out} ({vn(out.stat().st_size / 1024, 0)} KB)")
     if pdf:
         print(f"[pdf] {pdf} ({vn(pdf.stat().st_size / 1024, 0)} KB)")

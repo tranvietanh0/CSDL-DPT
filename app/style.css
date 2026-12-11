@@ -14,7 +14,7 @@
 .block-container { padding-top: 1.6rem; max-width: 1240px; }
 h1, h2, h3, .serif { font-family: 'Noto Serif', serif !important; }
 
-/* ---- dau trang kieu bai bao ---- */
+/* Phần đầu trang theo bố cục báo cáo */
 .paper-head { border-bottom: 2px solid var(--navy); padding-bottom: .9rem; margin-bottom: .4rem; }
 .paper-head .venue { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .paper-head h1 { font-size: 1.7rem; font-weight: 700; color: var(--navy); margin: .25rem 0 .35rem; line-height: 1.3; }
@@ -26,7 +26,7 @@ h1, h2, h3, .serif { font-family: 'Noto Serif', serif !important; }
 .kv { display: flex; flex-wrap: wrap; gap: 1.4rem; margin-top: .7rem; font-size: .82rem; color: var(--muted); }
 .kv b { color: var(--ink); font-family: 'JetBrains Mono', monospace; font-weight: 500; }
 
-/* ---- muc, hinh, bang ---- */
+/* Tiêu đề mục, chú thích hình và bảng */
 .sec { font-family: 'Noto Serif', serif; font-weight: 700; font-size: 1.15rem; color: var(--navy);
   border-bottom: 1px solid var(--line); padding-bottom: .25rem; margin: 1.1rem 0 .7rem; }
 .cap { font-size: .8rem; color: var(--muted); text-align: center; margin-top: .2rem; }
@@ -37,7 +37,7 @@ h1, h2, h3, .serif { font-family: 'Noto Serif', serif !important; }
 .side-sec { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
   border-bottom: 1px solid var(--line); padding-bottom: .2rem; margin: 1rem 0 .4rem; }
 
-/* ---- ket qua ---- */
+/* Thẻ ảnh và bảng khoảng cách của kết quả */
 .res-head { display: flex; justify-content: space-between; align-items: baseline; font-size: .8rem; margin-bottom: .3rem; }
 .res-head .rk { font-family: 'Noto Serif', serif; font-weight: 700; color: var(--navy); }
 .res-head i { font-family: 'Noto Serif', serif; }

@@ -1,14 +1,8 @@
-"""Danh gia muc dap ung tieu chi bo cuc va cac han che cua bo du lieu (Bao cao 1, muc 2.3 va 2.6).
+"""Đánh giá bố cục và các hạn chế của bộ dữ liệu dùng trong Báo cáo 1 (mục 2.3 và 2.6).
 
-    python scripts/analyze_dataset.py   -> results/dataset_quality.json
-                                         + docs/figures/18_dataset_limitations.png (hinh 4 cua Bao cao 1)
-
-Tinh lai mat na vung cay cua tung anh trong CSDL (SegFormer, can onnxruntime) de do:
-  - tan cham mep anh (ti le chieu dai canh anh bi mat na cham vao) -> tan bi khung hinh cat,
-  - chieu cao / chieu rong khung bao cua cay so voi anh -> ti le vat trong khung,
-  - anh goc doc / ngang, anh den trang (do bao hoa trung binh rat thap),
-  - can bang nhan chi (IR), ti le anh co anh gan nhat (embedding sau) cung tac gia (chi xet anh co ten tac gia),
-  - nguon goc nhan chi tu dong (bang 5 cua Bao cao 1): category "Solitary <chi>" / category khac / chi ten file.
+Chạy python scripts/analyze_dataset.py để tạo results/dataset_quality.json và hình 18_dataset_limitations.png.
+Đo mặt nạ cây bằng SegFormer để ước lượng mức chạm mép, tỷ lệ cây trong khung và độ bão hòa.
+Thống kê thêm mất cân bằng nhãn chi, nguồn gán nhãn và láng giềng cùng tác giả theo embedding.
 """
 from __future__ import annotations
 
@@ -35,20 +29,23 @@ from treedb.segment import foreground_mask, mask_bbox  # noqa: E402
 OUT = config.RESULTS_DIR / "dataset_quality.json"
 FIG_LIMIT = config.FIG_DIR / "18_dataset_limitations.png"
 
-EDGE_BAND = 3            # so hang / cot sat mep anh duoc xet
-TOP_CUT = 0.05           # mat na cham > 5% chieu dai mep tren -> tan bi cat o dinh
-SMALL_TREE = 0.25        # cay thap hon 1/4 chieu cao anh
-GRAY_SAT = 0.04          # do bao hoa trung binh < 4% -> anh den trang / gan don sac
-MIN_GENUS_BALANCE = 5    # chi co >= 5 anh moi tinh vao he so mat can bang
-# Nhom hien thi cho bang doi sanh theo chi: Acacia va Vachellia (keo savan) gop lam mot
+EDGE_BAND = 3            # Số hàng hoặc cột sát mỗi mép ảnh được xét.
+TOP_CUT = 0.05           # Mặt nạ chạm hơn 5% chiều dài mép trên là dấu hiệu tán có thể bị cắt.
+SMALL_TREE = 0.25        # Ngưỡng chiều cao để đánh dấu cây quá nhỏ trong khung.
+GRAY_SAT = 0.04          # Độ bão hòa trung bình dưới 4% là dấu hiệu ảnh gần đơn sắc.
+MIN_GENUS_BALANCE = 5    # Chỉ tính các chi có từ 5 ảnh khi đo độ mất cân bằng.
+# Gộp Acacia và Vachellia khi trình bày bảng so sánh theo chi.
 DISPLAY_GENERA = ["Populus", "Quercus", "Pinus", "Juglans", "Betula", "Alnus", "Tilia", "Acacia/Vachellia"]
 INK = "#0b0b0b"
 
 
+# Gộp hai nhãn của nhóm keo savan khi hiển thị.
 def display_genus(g: str) -> str:
     return "Acacia/Vachellia" if g in ("Acacia", "Vachellia") else g
 
 
+# Từ mặt nạ, đo mức chạm bốn mép, kích thước khung bao và tỷ lệ diện tích vùng cây.
+# Dùng độ bão hòa trung bình để tìm ảnh gần đơn sắc.
 def measure(rgb: np.ndarray) -> dict:
     mask, method = foreground_mask(rgb, return_method=True)
     H, W = mask.shape
@@ -61,12 +58,12 @@ def measure(rgb: np.ndarray) -> dict:
 
 
 def label_sources(imgs: list[dict]) -> dict:
-    """Nhan chi tu dong lay tu dau? (bang 5 cua Bao cao 1)
+    """Phân nhóm nguồn nhãn chi tự động cho Bảng 5 của Báo cáo 1.
 
-    solitary_category : co category "Solitary <chi> ..." (cong dong Commons phan loai theo loai) -> tin cay cao
-    other_category    : ten chi nam trong mot category khac (dia diem, nhom cay...)             -> trung binh
-    title_only        : ten chi chi xuat hien trong ten file                                    -> thap
-    ambiguous         : so anh ma van ban nguon nhac toi nhieu chi khac nhau
+    solitary_category là nhãn đến từ danh mục “Solitary <chi>”.
+    other_category là nhãn khớp một danh mục khác, chẳng hạn địa điểm hoặc nhóm cây.
+    title_only là nhãn chỉ khớp tên tệp.
+    ambiguous đếm ảnh có thông tin nguồn nhắc đến nhiều chi.
     """
     raw = {r["raw_id"]: r for r in csv.DictReader(open(config.RAW_MANIFEST, encoding="utf-8"))}
     man = {r["filename"]: r for r in csv.DictReader(open(config.MANIFEST, encoding="utf-8"))}
@@ -87,6 +84,8 @@ def label_sources(imgs: list[dict]) -> dict:
     return out
 
 
+# Tính ma trận tương đồng cosine giữa các embedding và đặt đường chéo bằng -1 để bỏ chính ảnh truy vấn.
+# Dùng láng giềng gần nhất để thống kê số ảnh có tác giả trùng với ảnh truy vấn.
 def deep_neighbors(conn) -> tuple[np.ndarray, np.ndarray]:
     ids, X = db.get_feature_matrix(conn, "deep")
     Xn = X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-8)
@@ -100,6 +99,7 @@ def main():
         sys.exit("Can SegFormer (pip install onnxruntime) de tinh mat na vung cay")
     conn = db.connect()
     imgs = db.list_images(conn)
+    # Đo trên ảnh còn nền trong data/images để quan sát các trường hợp tán chạm mép.
     per_image = {}
     for k, im in enumerate(imgs):
         m, mask = measure(load_rgb(config.IMG_DIR / im["filename"]))
@@ -110,6 +110,7 @@ def main():
 
     names = [im["filename"] for im in imgs]
     P = per_image
+    # Thống kê các dấu hiệu tán chạm mép, ảnh gốc dọc, cây nhỏ và ảnh gần đơn sắc.
     top_cut = [n for n in names if P[n]["top"] > TOP_CUT]
     portrait = [n for n in names if P[n]["portrait"]]
     small = [n for n in names if P[n]["height"] < SMALL_TREE]
@@ -117,27 +118,27 @@ def main():
     hgt = np.array([P[n]["height"] for n in names])
     cov = np.array([P[n]["coverage"] for n in names])
 
-    # Ti le khung bao cao/rong cua cay (khoi region cua bo hinh dang)
+    # Lấy tỷ lệ cao/rộng của khung bao từ khối region của bộ hình dạng.
     sets = {f["set_name"]: f for f in db.list_feature_sets(conn)}
     sids, S = db.get_feature_matrix(conn, "shape")
     reg = S[:, _block_slices(sets["shape"]["layout"])["region"]]
     by_id = {im["image_id"]: im for im in imgs}
     aspect = reg[:, 1]
 
-    # Can bang nhan
+    # Đo độ mất cân bằng nhãn chi.
     genus = Counter(im.get("genus") or "" for im in imgs)
     labeled = {g: c for g, c in genus.items() if g}
     big = {g: c for g, c in labeled.items() if c >= MIN_GENUS_BALANCE}
     groups = Counter(im.get("group_label") or "unknown" for im in imgs)
 
-    # Anh gan nhat theo embedding sau cung tac gia (loat anh cung mot cay / cung nguoi chup)
+    # Tìm ảnh gần nhất theo embedding và so khớp tác giả.
     dids, Sim = deep_neighbors(conn)
     author = np.array([by_id[int(i)].get("author") or "" for i in dids])
     nn = Sim.argmax(1)
-    # anh khong ro tac gia (author rong) khong duoc tinh la "cung tac gia" voi nhau
+    # Chỉ tính trường hợp có tên tác giả đã biết.
     same_author_nn = float(((author[nn] == author) & (author != "")).mean())
 
-    # Thong ke hinh dang theo nhom chi hien thi (gom Acacia + Vachellia)
+    # Thống kê hình dạng theo nhóm chi đã gộp để hiển thị.
     gstats = {}
     dg = np.array([display_genus(by_id[int(i)].get("genus") or "") for i in sids])
     fname = np.array([by_id[int(i)]["filename"] for i in sids])
@@ -187,7 +188,7 @@ def main():
 
 
 def _tile(ax, path, title, color=INK):
-    """Mot o anh co vien xam mong (anh da tach nen nen trang can vien de thay khung hinh)."""
+    """Vẽ ảnh đã tách nền với viền xám mỏng để thấy khung ảnh trên nền trắng."""
     ax.imshow(load_rgb(path))
     ax.set_title(title, fontsize=9, color=color)
     ax.set_xticks([])
@@ -197,12 +198,12 @@ def _tile(ax, path, title, color=INK):
 
 
 def plot_limitations(names, P, Sim, dids, author, by_id, out) -> dict:
-    """3 hang vi du: tan bi cat o dinh, cay qua nho trong khung, nhieu anh cua cung mot cay."""
-    # anh goc doc (nguyen nhan chinh), tan cham mep tren nhung khong cham kin hai ben (tranh mat na dinh vao rung nen)
+    """Minh họa ba hạn chế gồm tán bị cắt, cây quá nhỏ và các ảnh thuộc cùng loạt chụp."""
+    # Chọn ảnh gốc dọc chạm mép trên, tránh mặt nạ phủ nhiều ở hai bên do dính cây nền.
     cut = sorted((n for n in names if P[n]["portrait"] and max(P[n]["left"], P[n]["right"]) < 0.5),
                  key=lambda n: -P[n]["top"])[:5]
     small = sorted(names, key=lambda n: P[n]["height"])[:5]
-    # anh co 4 lang gieng gan nhat cung tac gia (co ten tac gia) va giong nhat -> mot loat anh cung cay
+    # Chọn ảnh có bốn láng giềng tương đồng nhất cùng tác giả để minh họa một loạt chụp.
     order = np.argsort(-Sim, axis=1)[:, :4]
     same = (author[order] == author[:, None]).all(1) & (author != "")
     score = np.where(same, np.take_along_axis(Sim, order, 1).mean(1), -1)
@@ -214,7 +215,7 @@ def plot_limitations(names, P, Sim, dids, author, by_id, out) -> dict:
     fig, axes = plt.subplots(3, 5, figsize=(13, 8.4))
     for r, (label, files, cap) in enumerate(rows):
         for k, n in enumerate(files):
-            _tile(axes[r, k], config.NOBG_DIR / n, cap(n))   # anh da tach nen luu trong CSDL
+            _tile(axes[r, k], config.NOBG_DIR / n, cap(n))   # Dùng ảnh đã tách nền được CSDL tham chiếu.
         axes[r, 0].text(-0.08, 0.5, label, transform=axes[r, 0].transAxes, rotation=90, ha="right", va="center",
                         fontsize=10, fontweight="bold", color=INK)
     fig.tight_layout(rect=(0.02, 0, 1, 1))

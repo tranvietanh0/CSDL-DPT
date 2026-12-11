@@ -1,12 +1,12 @@
-"""Cau hinh dung chung cho toan bo he thong."""
+"""Cấu hình dùng chung cho toàn bộ hệ thống."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 CACHE_DIR = DATA_DIR / "_cache"
-IMG_DIR = DATA_DIR / "images"          # anh da chuan hoa 512x512 (con nen) - dau vao cua buoc tach nen
-NOBG_DIR = DATA_DIR / "images_nobg"    # anh luu trong CSDL: chi con cay tren nen trang
+IMG_DIR = DATA_DIR / "images"          # Ảnh đã chuẩn hóa 512 × 512 còn nền, dùng làm đầu vào để tách nền.
+NOBG_DIR = DATA_DIR / "images_nobg"    # Ảnh cây đã tách nền trắng được CSDL tham chiếu.
 RAW_MANIFEST = DATA_DIR / "raw_manifest.csv"
 MANIFEST = DATA_DIR / "manifest.csv"
 QUERY_DIR = DATA_DIR / "queries"
@@ -17,26 +17,26 @@ MODEL_DIR = ROOT / "models"
 RESULTS_DIR = ROOT / "results"
 FIG_DIR = ROOT / "docs" / "figures"
 
-# Kich thuoc chuan hoa cua moi anh trong CSDL (vuong, cay nam giua anh)
+# Kích thước ảnh vuông sau khi chuẩn hóa.
 IMAGE_SIZE = 512
 JPEG_QUALITY = 92
 
-# So anh toi thieu theo de bai
+# Số ảnh tối thiểu theo đề bài.
 MIN_IMAGES = 500
-# So anh co nhan duoc tach rieng lam anh truy van thu (khong nam trong CSDL)
+# Số ảnh có nhãn giữ riêng để truy vấn thử.
 HOLDOUT_QUERIES = 10
 
-# Trong so mac dinh khi ket hop cac bo dac trung (tong = 1)
+# Trọng số mặc định của các bộ đặc trưng có tổng bằng 1.
 DEFAULT_WEIGHTS = {"color": 0.30, "shape": 0.25, "texture": 0.20, "deep": 0.25}
 
-# Do do khoang cach mac dinh cho tung bo dac trung
+# Độ đo khoảng cách mặc định cho từng bộ.
 SET_METRIC = {"color": "l1", "shape": "l2", "texture": "l2", "deep": "cosine"}
 
 TOP_K = 5
 KMEANS_K = 8
-KMEANS_MIN_CLUSTERS = 2   # so cum gan nhat toi thieu duoc quet khi truy van theo phan cum
+KMEANS_MIN_CLUSTERS = 2   # Số cụm gần nhất tối thiểu được xét khi truy vấn K-means.
 KDTREE_PCA_DIM = 32
-RTREE_PCA_DIM = 8     # cay R tren 8 thanh phan chinh dau (MBR mat hieu qua o so chieu cao)
-CANDIDATE_POOL = 60  # so ung vien lay tu chi muc (kd-tree / k-means) truoc khi xep hang chinh xac
+RTREE_PCA_DIM = 8     # Cây R dùng 8 thành phần chính đầu tiên để giới hạn số chiều của hộp bao.
+CANDIDATE_POOL = 60  # Kích thước tập ứng viên trước khi xếp hạng lại.
 
 USER_AGENT = "TreeCBIR/1.0 (student project PTIT; contact manhnd@the1studio.org)"

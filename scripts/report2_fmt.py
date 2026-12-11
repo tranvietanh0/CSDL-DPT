@@ -1,9 +1,10 @@
-"""Dinh dang so cho Bao cao 2 theo quy uoc tieng Viet: dau phay thap phan (0,346), danh sach so ngan cach bang ';'."""
+"""Định dạng số trong Báo cáo 2 theo quy ước tiếng Việt."""
+# Dùng dấu phẩy cho phần thập phân theo định dạng chung của báo cáo.
 from __future__ import annotations
 
 
 def vn(x: float, nd: int = 3) -> str:
-    """So thuc voi nd chu so thap phan, dau phay: vn(0.3456) -> '0,346'."""
+    """Định dạng số thực với nd chữ số thập phân và dùng dấu phẩy."""
     return f"{x:.{nd}f}".replace(".", ",")
 
 
@@ -12,10 +13,10 @@ def f3(x: float) -> str:
 
 
 def pct(x: float, nd: int = 1) -> str:
-    """Ti le -> phan tram: pct(0.9053) -> '90,5%'."""
+    """Đổi tỷ lệ thành chuỗi phần trăm."""
     return f"{vn(100 * x, nd)}%"
 
 
 def nums(values, nd: int = 3) -> str:
-    """Danh sach so: '0,123; 0,456; …' (dau ';' de khong lan voi dau phay thap phan)."""
+    """Ngăn cách các số bằng dấu chấm phẩy để phân biệt với dấu phẩy thập phân."""
     return "; ".join(vn(float(v), nd) for v in values)

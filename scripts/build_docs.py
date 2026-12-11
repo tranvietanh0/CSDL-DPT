@@ -1,9 +1,9 @@
-"""Sinh bao cao docx + pdf tu ma nguon, CSDL va ket qua danh gia.   python scripts/build_docs.py
+"""Sinh báo cáo Word và PDF từ các tệp CSV, cơ sở dữ liệu SQLite và kết quả đánh giá.
 
-Moi so lieu trong bao cao duoc doc tu: data/manifest.csv, data/queries.csv, data/manual_exclude.csv,
-results/excluded_images.csv, results/evaluation.json, results/index_meta.json, results/query_examples/*.json,
-db/tree_features.sqlite va cac hinh trong docs/figures/.
+Chạy python scripts/build_docs.py. Số liệu và hình minh họa được đọc từ data/, db/, results/ và docs/figures/.
 """
+# Sinh báo cáo tổng hợp và cung cấp các phần dùng chung cho Báo cáo 1 và 2.
+# load_context() đọc số liệu, các hàm sec_* dựng nội dung, còn to_pdf() chuyển Word sang PDF.
 from __future__ import annotations
 
 import csv
@@ -25,7 +25,7 @@ from report_analysis_sections import sec_example, sec_info_value, sec_quant_data
 from treedb import config, db  # noqa: E402
 
 FIG = config.FIG_DIR
-ASSETS = config.ROOT / "docs" / "assets"  # logo PTIT + khung bia
+ASSETS = config.ROOT / "docs" / "assets"  # Logo PTIT và khung bìa.
 OUT_DOCX = config.ROOT / "docs" / "BaoCao_HeCSDL_AnhCay.docx"
 SOFFICE = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
 GROUP = {"name": "Nhóm 27", "class": "D23 – Lớp 2", "class_no": "02", "no": "27",
@@ -56,7 +56,7 @@ def sec_references(r: Report, title: str = "Tài liệu tham khảo"):
 
 
 def _color_distance(r: Report, fa: dict | None):
-    """Cong thuc khoang cach mau: cong L1 cua cac khoi (khong chuan hoa rieng) + ti le dong gop do duoc."""
+    """Trình bày khoảng cách L1 của từng khối màu và tỷ lệ đóng góp đo được."""
     r.pm("Khoảng cách màu giữa hai ảnh $X$, $Y$ là khoảng cách L1 trên toàn bộ vector. Vì các khối được nối liền rồi "
          "cộng thẳng, không chuẩn hoá riêng từng khối, khoảng cách này bằng tổng khoảng cách L1 của từng khối $b$; với một "
         f"biểu đồ đã chuẩn hoá L1, khoảng cách L1 liên hệ với độ giao của hai biểu đồ [{REF['swain']}]:")
@@ -86,7 +86,7 @@ def _color_distance(r: Report, fa: dict | None):
 
 
 def _color_formulas(r: Report):
-    """Cong thuc cua cac khoi mau (khop voi src/treedb/features/color.py)."""
+    """Trình bày công thức của các khối màu theo cách cài đặt trong features/color.py."""
     r.pm("Với $R$ là tập điểm ảnh cây (hoặc điểm ảnh cây trong một ô của lưới 3×3 với hsv_grid) và $q(p)$ là chỉ số "
          "ô màu HSV chứa điểm ảnh $p$, biểu đồ màu được chuẩn hoá để tổng bằng 1; biểu đồ luỹ tích cộng dồn các ô màu theo thứ "
         "tự lượng tử hoá và chia cho 72:")
@@ -105,7 +105,7 @@ def _color_formulas(r: Report):
 
 
 def _shape_formulas(r: Report):
-    """Cong thuc cua cac khoi hinh dang (khop voi src/treedb/features/shape.py)."""
+    """Trình bày công thức của các khối hình dạng theo features/shape.py."""
     r.pm(r"Gọi $M$ là mặt nạ cây, $|M|$ là số điểm ảnh của cây, $W\times H$ là kích thước ảnh, $w_b\times h_b$ là kích "
          r"thước hình chữ nhật cơ bản (khung bao) và $\mathrm{conv}(M)$ là bao lồi. Một số thước đo vùng (khối region), "
          r"với $a$, $b$ là bán trục lớn và nhỏ của elip có cùng moment bậc hai với vùng cây:")
@@ -132,7 +132,7 @@ def _shape_formulas(r: Report):
 
 
 def _texture_formulas(r: Report):
-    """Cong thuc cua cac khoi ket cau (khop voi src/treedb/features/texture.py)."""
+    """Trình bày công thức của các khối kết cấu theo features/texture.py."""
     r.pm(r"GLCM [" + REF["glcm"] + r"]: ảnh xám trong khung bao được lượng tử hoá $L=32$ mức; $P(i,j)$ là xác suất hai "
          r"điểm ảnh cách nhau $d$ ($d=1,3$) theo hướng $\theta$ (0°, 45°, 90°, 135°) có mức xám $i$ và $j$; mỗi thuộc "
          r"tính lấy trung bình theo 4 hướng, contrast được chia cho $(L-1)^2$ và dissimilarity chia cho $L-1$ để về $[0,1]$:")
@@ -168,7 +168,7 @@ def _texture_formulas(r: Report):
 
 
 def _texture_background_note(r: Report, fa: dict | None):
-    """Muc 5: GLCM va DCT chua nen trang - neu ro va dinh luong."""
+    """Định lượng mức ảnh hưởng của nền trắng trong GLCM và DCT."""
     tb = (fa or {}).get("texture_background")
     if not tb:
         return
@@ -182,7 +182,7 @@ def _texture_background_note(r: Report, fa: dict | None):
 
 
 def _l2_block_note(r: Report, fa: dict | None):
-    """Muc 4: cach chuan hoa va ket hop cac khoi trong bo hinh dang / ket cau (L2 tren z-score)."""
+    """Giải thích chuẩn hóa z-score từng chiều và kết hợp các khối bằng khoảng cách L2."""
     r.pm(r"Cách chuẩn hoá và kết hợp các khối trong bộ hình dạng và bộ kết cấu: mọi chiều $j$ của bộ được chuẩn hoá "
          r"z-score theo trung bình $\mu_j$ và độ lệch chuẩn $\sigma_j$ của chiều đó trên toàn CSDL (lưu trong bảng "
          r"feature_stats), rồi khoảng cách giữa hai ảnh là khoảng cách Euclid trên toàn bộ vector:")
@@ -218,7 +218,7 @@ def _avg_kb(folder: Path) -> float:
 
 
 # ---------------------------------------------------------------------------------------
-# Nap so lieu
+# Nạp số liệu.
 # ---------------------------------------------------------------------------------------
 def load_context() -> dict:
     ctx: dict = {}
@@ -230,12 +230,12 @@ def load_context() -> dict:
     gate = config.RESULTS_DIR / "excluded_images.csv"
     ctx["gate_excluded"] = list(csv.DictReader(open(gate, encoding="utf-8"))) if gate.exists() else []
     raw = config.RAW_MANIFEST
-    # dem ban ghi CSV (khong dem dong: cot category cua vai ban ghi co ky tu xuong dong)
+    # Đếm bản ghi CSV vì một trường trong bản ghi có thể chứa ký tự xuống dòng.
     raw_rows = list(csv.DictReader(open(raw, encoding="utf-8"))) if raw.exists() else []
     ctx["n_raw"] = len(raw_rows) or None
     raw_titles = {r_["commons_title"] for r_ in raw_rows}
     ctx["n_manual_matched"] = sum(1 for e in ctx["manual_excluded"] if e["source_title"] in raw_titles)
-    if ctx["n_raw"]:   # so anh bi loai o buoc chuan hoa + khu trung lap (anh trung lap hoac loi doc)
+    if ctx["n_raw"]:   # Suy ra số ảnh trùng lặp hoặc lỗi đọc trong bước chuẩn hóa.
         ctx["n_dedup_removed"] = ctx["n_raw"] - ctx["n_manual_matched"] - len(rows) - len(ctx["queries"])
     cache = config.CACHE_DIR / "commons_info.json"
     ctx["n_candidates"] = len(json.loads(cache.read_text(encoding="utf-8"))) if cache.exists() else None
@@ -246,8 +246,8 @@ def load_context() -> dict:
         if m:
             ctx["filter_line"] = m.group(0)
             ctx["n_accept"], ctx["n_total"], ctx["rejects"] = int(m.group(1)), int(m.group(2)), eval(m.group(3))
-    # cache va log khong dua len kho ma -> dung so lieu da luu trong results/collect_stats.json. So lieu nay la cua
-    # lan chay da tao ra bo du lieu, nen duoc uu tien hon cache (cache co the da duoc cap nhat sau, vd. 3540 file)
+    # Ưu tiên thống kê lần tạo bộ dữ liệu đã lưu trong results/collect_stats.json.
+    # Bộ nhớ đệm có thể được cập nhật ở lần thu thập khác.
     collect = config.RESULTS_DIR / "collect_stats.json"
     if collect.exists():
         cs = json.loads(collect.read_text(encoding="utf-8"))
@@ -284,10 +284,10 @@ def f3(x: float) -> str:
 
 
 # ---------------------------------------------------------------------------------------
-# Cac phan cua bao cao
+# Các phần của báo cáo.
 # ---------------------------------------------------------------------------------------
 def cover(r: Report, ctx: dict, title: str = "BÁO CÁO BÀI TẬP LỚN", note: str = ""):
-    """Bia theo mau PTIT: khung trang tri, logo, ten de tai, bang thong tin nhom."""
+    """Tạo bìa PTIT gồm khung trang trí, logo, tên đề tài và thông tin nhóm."""
     from docx.enum.table import WD_TABLE_ALIGNMENT
     from docx.shared import Cm, Pt
 
@@ -508,7 +508,7 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
     r.table(["Chi (genus)", "Số ảnh", "Nhóm"], top, widths=[5, 3, 4], caption="Các chi có nhiều ảnh nhất",
             align_center_cols={1, 2})
     lic_rows = [[k or "(không rõ)", str(v), pct(v / n_db)] for k, v in lic.most_common()]
-    half = (len(lic_rows) + 1) // 2      # hai nua canh nhau cho gon
+    half = (len(lic_rows) + 1) // 2      # Đặt hai phần của bảng cạnh nhau để tiết kiệm chỗ.
     left, right = lic_rows[:half], lic_rows[half:] + [["", "", ""]] * (half - len(lic_rows[half:]))
     r.table(["Giấy phép", "Số ảnh", "Tỉ lệ", "Giấy phép", "Số ảnh", "Tỉ lệ"],
             [a + b for a, b in zip(left, right)] + [["Tổng cộng", str(sum(lic.values())), "100%", "", "", ""]],
@@ -579,7 +579,7 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
 
 
 def _crown_shape_text(fa: dict | None) -> str:
-    """Khac biet dang tan giua cac chi, theo so do trung binh (khong khang dinh theo cam tinh)."""
+    """Mô tả khác biệt về dáng tán giữa các chi dựa trên số đo trung bình."""
     tail = (" Thông (Pinus) thường có tán không đối xứng, thân lộ dài; keo (Acacia/Vachellia) có tán phẳng hình ô. "
             "Khác biệt này thể hiện ở tỉ lệ cao/rộng, tâm sai, solidity, moment Hu, lưới 8×8 và profile bề rộng, "
             "nhưng phân bố của các chi chồng lấn nhau nhiều (mục 2.5).")
@@ -595,7 +595,7 @@ def _crown_shape_text(fa: dict | None) -> str:
 
 
 def sec_dataset_quality(r: Report, ctx: dict, num: str, seg_ref: str):
-    """Muc do dap ung tieu chi bo cuc (do tren mat na vung cay) va cac han che cua bo du lieu."""
+    """Trình bày mức đáp ứng tiêu chí bố cục theo số đo mặt nạ và các hạn chế của bộ ảnh."""
     q, imgs = ctx["quality"], ctx["images"]
     n, hp, th = q["n"], q["height_pct"], q["thresholds"]
     cov = sorted(i["fg_coverage"] for i in imgs if i.get("fg_coverage"))
@@ -905,7 +905,7 @@ def sec_search(r: Report, ctx: dict):
         "Sắp xếp giảm dần theo sim, trả về 5 ảnh đầu cùng bảng giá trị trung gian; ghi nhật ký truy vấn.",
     ])
 
-    # ---- 5.2 ket qua trung gian --------------------------------------------------------
+    # Kết quả trung gian ở mục 5.2.
     r.h(2, "5.2. Minh hoạ kết quả trung gian của quá trình truy vấn")
     ex = ctx["examples"]
     ej = ctx["example_json"]
@@ -971,7 +971,7 @@ def sec_search(r: Report, ctx: dict):
         r.figure(FIG / f"1{i}_{e['stem']}_result.png", f"Kết quả top-{k} cho ảnh {e['query']} (backend {e['backend']})",
                  17)
 
-    # ---- 5.3 danh gia ------------------------------------------------------------------
+    # Đánh giá ở mục 5.3.
     sec_filter_feedback(r, ctx)
     r.h(2, "5.4. Đánh giá kết quả")
     r.h(3, "Phương pháp")
@@ -1169,7 +1169,7 @@ try {
 
 
 def to_pdf(docx: Path) -> Path | None:
-    """docx -> pdf bang LibreOffice; neu khong co thi dung Microsoft Word (Windows, qua PowerShell COM)."""
+    """Chuyển Word sang PDF bằng LibreOffice, với Microsoft Word qua PowerShell COM làm phương án dự phòng trên Windows."""
     pdf = docx.with_suffix(".pdf")
     if SOFFICE.exists():
         subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(docx.parent), str(docx)],

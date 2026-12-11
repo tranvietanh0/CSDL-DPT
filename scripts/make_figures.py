@@ -1,7 +1,9 @@
-"""Buoc 5: sinh toan bo hinh minh hoa + vi du truy van cho bao cao (docs/figures, results/query_examples).
+"""Tạo hình minh họa cho báo cáo và kết quả trung gian của bốn truy vấn mẫu.
 
-    python scripts/make_figures.py
+Chạy python scripts/make_figures.py.
 """
+# Ghi hình minh họa vào docs/figures và kết quả truy vấn mẫu vào results/query_examples.
+# Dùng quét tuyến tính cho query_01, query_02, cây k-d cho query_03 và K-means cho query_04.
 from __future__ import annotations
 
 import csv
@@ -35,7 +37,7 @@ def main():
         print("[fig] evaluation      ->", visualize.plot_evaluation(visualize.load_report(rep_path),
                                                                     FIG / "07_evaluation.png"))
 
-    # Vi du truy van voi cac anh thu (khong nam trong CSDL)
+    # Chạy các ảnh truy vấn thử đã giữ riêng khỏi CSDL.
     searcher = Searcher(conn)
     queries = list(csv.DictReader(open(config.QUERY_MANIFEST, encoding="utf-8")))
     examples = []

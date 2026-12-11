@@ -1,9 +1,10 @@
-"""Tinh lai tung buoc do tuong dong giua anh truy van va mot anh ket qua (muc 4b cua Bao cao 2).
+"""Tính lại từng bước khoảng cách giữa một ảnh truy vấn và một ảnh kết quả.
 
-Doc vector truy van tu results/query_examples/<stem>.json va vector anh CSDL tu SQLite, tinh lai
-khoang cach tung bo theo dung cong thuc cua treedb.index (L1, L2 tren z-score, cosine), tach dong gop theo
-tung khoi, roi doi chieu voi gia tri he thong da luu. Lech > 1e-3 -> loi (bao cao khong duoc in so sai).
+Đọc vector truy vấn từ JSON và vector ứng viên từ SQLite, rồi chia phần đóng góp theo từng khối.
+Đối chiếu các giá trị tính lại với kết quả đã lưu. Báo lỗi nếu vượt dung sai quy định.
 """
+# Tái lập các giá trị trong Bảng 15 và 16 của Báo cáo 2.
+# Đối chiếu kết quả tính lại với số liệu hệ thống trả về.
 from __future__ import annotations
 
 import numpy as np
@@ -27,7 +28,7 @@ def _block_slices(layout):
 
 
 def worked_example(js: dict, rank: int = 1) -> dict:
-    """Tra ve {set: {...}} voi chi tiet tinh toan cho ket qua hang `rank` cua truy van da luu trong js."""
+    """Trả về kết quả ở hạng rank cùng chi tiết khoảng cách của từng bộ đặc trưng."""
     res = js["results"][rank - 1]
     conn = db.connect()
     space = FeatureSpace(conn, js["sets"], js["weights"])

@@ -1,12 +1,11 @@
-"""Sinh Bao cao 1 (10%, han nop 22/10/2026): chi gom noi dung 1 va 2 cua de bai nhom 27.
+"""Sinh Báo cáo 1 cho nội dung 1 và 2 của đề bài nhóm 27.
 
-    python scripts/analyze_features.py   # results/feature_analysis.json (+ hinh 15, 16)
-    python scripts/analyze_dataset.py    # results/dataset_quality.json (+ hinh 18), can onnxruntime
-    python scripts/build_report1.py      -> docs/BaoCao1_Nhom27_NoiDung1-2.docx (+ .pdf: LibreOffice hoac MS Word)
-
-Dung lai cac muc cua bao cao tong (build_docs.py) va cac muc dinh luong (report_analysis_sections.py);
-moi so lieu doc tu data/, db/ va results/ (chay scripts/analyze_features.py truoc).
+Chạy scripts/analyze_features.py và scripts/analyze_dataset.py để chuẩn bị số liệu và hình minh họa.
+Chạy python scripts/build_report1.py để tạo bản Word và PDF trong docs/.
+Báo cáo tái sử dụng các mục của build_docs.py và report_analysis_sections.py.
 """
+# Tạo Báo cáo 1 về bộ dữ liệu và các bộ đặc trưng.
+# Ghép các phần dùng chung, bổ sung bìa PTIT và điền số trang mục lục từ bản PDF.
 from __future__ import annotations
 
 import re
@@ -27,7 +26,7 @@ SEG_REF = "mục 3.6"
 TOC_LEVELS = 2
 
 DANG, TU, VANH = (m[0] for m in GROUP["members"])
-# (cong viec, sinh vien thuc hien, thoi han) - sua o day neu phan cong thuc te khac
+# Mỗi mục ghi công việc, người thực hiện và thời hạn.
 TASKS = [
     ("Nghiên cứu đề bài và slide bài 11 (truy vấn ảnh dựa trên nội dung), chốt tiêu chí bộ dữ liệu", VANH,
      "28/09/2026"),
@@ -64,7 +63,7 @@ def sec_assignment(r: Report, tasks: list[tuple[str, str, str]] = TASKS):
 
 
 def toc(r: Report, entries: list[tuple[int, str]], pages: dict[str, int] | None):
-    """Muc luc kem so trang; pages = None o luot dau (so trang tinh tu PDF luot dau, xem build_with_toc)."""
+    """Dựng mục lục. Lượt đầu chưa có số trang, xem build_with_toc() để biết cách lấy từ PDF."""
     r.p("MỤC LỤC", bold=True, align="center", size=16)
     for level, text in entries:
         if level <= TOC_LEVELS:
@@ -205,11 +204,11 @@ def build(ctx: dict, toc_entries: list[tuple[int, str]] | None = None,
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()  # tieu de cap 1 hien chu hoa (all caps)
+    return re.sub(r"\s+", " ", text).strip().casefold()  # Tiêu đề cấp 1 hiển thị bằng chữ hoa.
 
 
 def find_pages(pdf: Path, entries: list[tuple[int, str]]) -> dict[str, int]:
-    """Trang (dem tu 1, trung so o chan trang) chua moi tieu de, tim lan luot sau trang muc luc."""
+    """Tìm trang chứa từng tiêu đề, đếm từ 1 và bắt đầu sau mục lục."""
     import pymupdf as fitz
 
     texts = [_norm(pg.get_text()) for pg in fitz.open(str(pdf))]
@@ -224,9 +223,10 @@ def find_pages(pdf: Path, entries: list[tuple[int, str]]) -> dict[str, int]:
 
 
 def build_with_toc(ctx: dict, build_fn=None) -> tuple[Path, Path | None]:
-    """Muc luc co so trang: luot 1 lay danh sach tieu de, luot 2 dung PDF de dem trang, luot 3 ghi so trang that.
+    """Lập mục lục qua ba lượt gồm lấy danh sách tiêu đề, đọc số trang từ PDF và ghi lại bản cuối.
 
-    build_fn(ctx, toc_entries=None, pages=None) -> (docx, headings); mac dinh la Bao cao 1."""
+    build_fn nhận ngữ cảnh và dữ liệu mục lục, rồi trả về bản Word và danh sách tiêu đề. Mặc định dùng hàm dựng Báo cáo 1.
+    """
     build = build_fn or globals()["build"]
     _, headings = build(ctx)
     entries = [(lvl, t) for lvl, t in headings if lvl <= TOC_LEVELS]

@@ -1,12 +1,8 @@
-"""Bo dac trung 3 - KET CAU / BO CUC (slide bai 11, tr.26-27; bai 2, tr.20-21).
+"""Trích 85 chiều mô tả kết cấu và bố cục từ ảnh xám của cây.
 
-Tinh tren anh xam, chu yeu trong vung cay. Tong 85 chieu:
-  glcm        10 : ma tran dong xuat hien muc xam (GLCM), 5 thuoc tinh x 2 khoang cach (trung binh 4 huong)
-                   contrast, dissimilarity, homogeneity, energy, correlation
-  lbp         28 : bieu do Local Binary Pattern (P=8,R=1 -> 10 o; P=16,R=2 -> 18 o) - ket cau tan la
-  edge         9 : bieu do huong canh (8 huong, trong so bien do) + mat do canh   - "do sac cua cac net"
-  tamura       3 : do tho (coarseness), do tuong phan (contrast), tinh dinh huong (directionality)
-  dct         35 : 35 he so DCT tan so thap (khoi 6x6, bo DC) cua anh xam 64x64   - bo cuc tong the (mien nen)
+glcm gồm 10 thống kê đồng xuất hiện mức xám. lbp gồm 28 ô biểu đồ mẫu nhị phân cục bộ.
+edge gồm 8 hướng gradient và mật độ cạnh. tamura gồm độ thô, tương phản và tính định hướng.
+dct giữ 35 hệ số tần số thấp từ ảnh xám thu nhỏ, bỏ hệ số DC.
 """
 from __future__ import annotations
 
@@ -16,24 +12,34 @@ from skimage.feature import graycomatrix, graycoprops, local_binary_pattern
 
 from ..segment import mask_bbox
 
+# Lượng tử hóa còn 32 mức xám và xét cặp điểm ảnh ở khoảng cách 1, 3 theo bốn hướng.
 GLCM_LEVELS = 32
 GLCM_DISTANCES = (1, 3)
 GLCM_ANGLES = (0, np.pi / 4, np.pi / 2, 3 * np.pi / 4)
 GLCM_PROPS = ("contrast", "dissimilarity", "homogeneity", "energy", "correlation")
+# Dùng 8 hướng cạnh và khối DCT 6 × 6 trên ảnh xám thu nhỏ 64 × 64.
 EDGE_BINS = 8
 DCT_SIZE = 64
 DCT_BLOCK = 6
 
 
+# Chuyển RGB sang ảnh xám để tính kết cấu.
 def to_gray(rgb: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
 
 
+# Cắt ảnh xám và mặt nạ theo khung bao cây.
 def _crop(gray: np.ndarray, mask: np.ndarray):
     t, l, b, r = mask_bbox(mask)
     return gray[t:b, l:r], mask[t:b, l:r]
 
 
+# GLCM đếm tần suất đồng xuất hiện của cặp mức xám theo khoảng cách và hướng.
+# Năm thuộc tính ở hai khoảng cách tạo thành 10 chiều.
+# Contrast và dissimilarity đo chênh lệch mức xám giữa các điểm lân cận.
+# Homogeneity và energy phản ánh mức đồng đều của các cặp mức xám.
+# Correlation đo tương quan tuyến tính của mức xám lân cận.
+# Chia contrast và dissimilarity cho giá trị cực đại lý thuyết.
 def glcm_features(gray_crop: np.ndarray) -> np.ndarray:
     q = (gray_crop.astype(np.int32) * GLCM_LEVELS // 256).astype(np.uint8)
     if q.shape[0] < 4 or q.shape[1] < 4:
@@ -42,7 +48,7 @@ def glcm_features(gray_crop: np.ndarray) -> np.ndarray:
                      symmetric=True, normed=True)
     out = []
     for prop in GLCM_PROPS:
-        v = graycoprops(g, prop).mean(axis=1)        # trung binh theo 4 huong -> bat bien xoay
+        v = graycoprops(g, prop).mean(axis=1)        # Lấy trung bình qua bốn hướng để giảm độ nhạy với hướng ảnh.
         if prop == "contrast":
             v = v / (GLCM_LEVELS - 1) ** 2
         elif prop == "dissimilarity":
@@ -51,6 +57,9 @@ def glcm_features(gray_crop: np.ndarray) -> np.ndarray:
     return np.concatenate(out).astype(np.float32)
 
 
+# LBP so sánh một điểm ảnh với P điểm lân cận trên vòng bán kính R.
+# Dùng biến thể uniform để tạo biểu đồ P + 2 ô.
+# Ghép hai thang gồm 10 ô ở bán kính 1 và 18 ô ở bán kính 2.
 def lbp_hist(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     out = []
     for P, R in ((8, 1), (16, 2)):
@@ -62,11 +71,13 @@ def lbp_hist(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     return np.concatenate(out)
 
 
+# Tính gradient Sobel rồi cộng độ lớn gradient theo 8 khoảng hướng.
+# Thêm mật độ điểm ảnh có gradient vượt ngưỡng cạnh mạnh.
 def edge_hist(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     gx = cv2.Sobel(gray_crop, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray_crop, cv2.CV_32F, 0, 1, ksize=3)
     mag = np.hypot(gx, gy)
-    ang = (np.arctan2(gy, gx) + np.pi) % np.pi           # 0..pi (huong canh khong co dau)
+    ang = (np.arctan2(gy, gx) + np.pi) % np.pi           # Quy hướng gradient không dấu về khoảng từ 0 đến π.
     sel = mask_crop if mask_crop.any() else np.ones_like(mask_crop, bool)
     h, _ = np.histogram(ang[sel], bins=EDGE_BINS, range=(0, np.pi), weights=mag[sel])
     h = h.astype(np.float32)
@@ -75,10 +86,14 @@ def edge_hist(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     return np.concatenate([h, [density]]).astype(np.float32)
 
 
+# Tính ba thuộc tính Tamura trên vùng cây.
+# Độ thô đo kích thước điển hình của các thành phần kết cấu.
+# Độ tương phản dùng độ lệch chuẩn và hiệu chỉnh theo độ nhọn.
+# Tính định hướng cao khi các cạnh tập trung ở ít hướng.
 def tamura(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     g = gray_crop.astype(np.float32)
     sel = mask_crop if mask_crop.any() else np.ones_like(mask_crop, bool)
-    # coarseness: kich thuoc cua so toi uu (1..5) tai do chenh lech trung binh lon nhat
+    # Chọn kích thước cửa sổ cho chênh lệch trung bình lớn nhất ở mỗi điểm ảnh.
     best = np.zeros_like(g)
     best_k = np.ones_like(g)
     for k in range(1, 6):
@@ -93,12 +108,12 @@ def tamura(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
         best[upd] = e[upd]
         best_k[upd] = s
     coarseness = float(np.log2(best_k[sel]).mean() / 5.0)
-    # contrast: sigma / kurtosis^(1/4)
+    # Tính độ tương phản từ độ lệch chuẩn và căn bậc bốn của độ nhọn.
     px = g[sel]
     mu, sd = px.mean(), px.std()
     kurt = ((px - mu) ** 4).mean() / (sd ** 4 + 1e-6) if sd > 0 else 0.0
     contrast = float(sd / (kurt ** 0.25 + 1e-6) / 128.0) if kurt > 0 else 0.0
-    # directionality: do "nhon" cua bieu do huong gradient (1 - entropy chuan hoa)
+    # Tính độ tập trung của biểu đồ hướng bằng 1 trừ entropy chuẩn hóa.
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
     mag = np.hypot(gx, gy)[sel]
@@ -114,13 +129,17 @@ def tamura(gray_crop: np.ndarray, mask_crop: np.ndarray) -> np.ndarray:
     return np.array([coarseness, contrast, directionality], np.float32)
 
 
+# Lấy hệ số DCT tần số thấp trên toàn ảnh xám thu nhỏ để giữ bố cục sáng tối.
+# Bỏ hệ số DC và chia hằng số để chuẩn hóa thang giá trị.
 def dct_features(gray: np.ndarray) -> np.ndarray:
     g = cv2.resize(gray, (DCT_SIZE, DCT_SIZE), interpolation=cv2.INTER_AREA).astype(np.float32)
     d = cv2.dct(g)
-    blk = d[:DCT_BLOCK, :DCT_BLOCK].flatten()[1:]        # bo he so DC (do sang trung binh)
+    blk = d[:DCT_BLOCK, :DCT_BLOCK].flatten()[1:]        # Bỏ hệ số DC đại diện mức sáng trung bình.
     return (blk / (255.0 * DCT_SIZE / 4)).astype(np.float32)
 
 
+# Ghép năm khối thành vector kết cấu 85 chiều và trả về bố cục.
+# GLCM, LBP, cạnh và Tamura dùng vùng khung bao. DCT dùng toàn ảnh.
 def extract(rgb: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, list[tuple[str, int]]]:
     gray = to_gray(rgb)
     gc, mc = _crop(gray, mask)

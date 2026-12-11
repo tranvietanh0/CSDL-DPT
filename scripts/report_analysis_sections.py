@@ -1,6 +1,6 @@
-"""Cac muc bao cao dua tren phan tich dinh luong (results/feature_analysis.json), dung chung cho
-bao cao tong (build_docs.py) va Bao cao 1 - noi dung 1, 2 (build_report1.py).
-"""
+"""Dựng các mục phân tích định lượng từ results/feature_analysis.json cho Báo cáo 1 và báo cáo tổng hợp."""
+# Trình bày khác biệt giữa các chi và giá trị thông tin của từng khối.
+# Dùng bộ ba ảnh A, B, C để minh họa các phép đo.
 from __future__ import annotations
 
 from docx_helpers import Report
@@ -24,7 +24,7 @@ def _f(x: float, n: int = 3) -> str:
 
 
 def sec_quant_dataset(r: Report, fa: dict, num: str):
-    """Muc dinh luong diem giong / khac theo chi va theo nhom la rong / la kim."""
+    """Trình bày điểm giống và khác theo chi và theo nhóm lá rộng, lá kim."""
     r.h(2, f"{num}. Định lượng điểm giống và khác nhau theo chi cây")
     keys = fa["key_features"]
     genera = list(fa["genera"])
@@ -70,7 +70,7 @@ def sec_quant_dataset(r: Report, fa: dict, num: str):
 
 
 def sec_info_value(r: Report, fa: dict, num: str):
-    """Muc gia tri thong tin dinh luong cua tung khoi / bo dac trung."""
+    """Trình bày giá trị thông tin của từng khối và toàn bộ vector."""
     r.h(2, f"{num}. Đánh giá định lượng giá trị thông tin của các đặc trưng")
     n_all = fa.get("n_labeled_all")
     genera = fa["genera"]
@@ -151,7 +151,7 @@ def _xauthor_note(fa: dict) -> str:
 
 
 def sec_example(r: Report, fa: dict, num: str):
-    """Vi du minh hoa: A, B cung chi (khac cay), C khac chi -> gia tri dac trung va khoang cach."""
+    """Minh họa bằng hai ảnh A, B cùng chi và một ảnh C khác chi, kèm giá trị đặc trưng và khoảng cách."""
     ex = fa["example"]
     g = ex["genera"]
     r.h(2, f"{num}. Ví dụ minh hoạ: đặc trưng tìm sự tương đồng và sự khác biệt")
@@ -186,7 +186,7 @@ def sec_example(r: Report, fa: dict, num: str):
 
 
 def _hue_note(ex: dict, d: dict) -> str:
-    """Giai thich khi bo mau xep B xa A: hai tan la khac han ve sac do (vd. xanh mua he va vang nau mua thu)."""
+    """Giải thích trường hợp bộ màu xếp hai ảnh cùng chi xa nhau do sắc độ tán khác rõ."""
     hue = next((v for k, v in ex["values"].items() if k.startswith("Sắc độ H")), None)
     if not hue or "color" not in d or d["color"]["AB"] < d["color"]["AC"] or abs(hue[0] - hue[1]) < 30:
         return ""

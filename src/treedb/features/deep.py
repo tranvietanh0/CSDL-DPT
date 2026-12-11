@@ -1,35 +1,10 @@
-"""Bo dac trung 4 (mo rong) - EMBEDDING SAU (MobileNetV2, ImageNet).
+"""Trích embedding thị giác bằng MobileNetV2 đã huấn luyện trên ImageNet.
 
-Y tuong (slide bai 2: "dac trung sau", "embedding"; bai 11 tr.28-30):
-Thay vi tu thiet ke cac dac trung mau / hinh dang / ket cau, ta dung mot mang tich chap da
-duoc huan luyen truoc tren ImageNet (MobileNetV2) de trich xuat VECTOR DAC TRUNG NGU NGHIA
-bac cao. Mang da hoc san cac khai niem thi giac (la, canh, van, hinh dang bo phan...) nen
-vector dau ra mo ta NOI DUNG cua anh, bo sung cho cac dac trung tham cong o tren.
+Mô hình ONNX ưu tiên đầu ra GlobalAveragePool 1.280 chiều. Khi không tạo được đầu ra này, dùng logits 1.000 chiều của mô hình gốc.
+Hai phiên bản dùng cùng trọng số và được lưu trong config.MODEL_DIR.
 
-Gia tri thong tin: day la "dac trung sau" (deep feature) theo dung nghia bai giang - khong
-do con nguoi tu dat ra, ma do mang tu hoc. Nho vay no bat duoc nhung khac biet tinh te
-(loai la, kieu tan, cach phan bo canh) ma histogram mau hay GLCM de bo sot.
-
-Hai bien the (tu dong nhan dang theo so chieu dau ra thuc te cua model):
-  mobilenetv2_gap     1280 : dau ra lop GlobalAveragePool - VECTOR EMBEDDING ngu nghia.
-                             Day la lop gop dac trung cuoi cung TRUOC lop phan loai, nen
-                             no khong bi rang buoc vao 1000 lop ImageNet => tong quat hon.
-  mobilenetv2_logits  1000 : du phong - dau ra lop cuoi (logits 1000 lop ImageNet) khi
-                             khong the tao duoc model "feat" (thieu goi onnx).
-
-Model ONNX (~14 MB) tai tu ONNX Model Zoo va cache trong config.MODEL_DIR:
-  mobilenetv2-12.onnx        model goc       (input Nx3x224x224 -> output Nx1000)
-  mobilenetv2-12-feat.onnx   model da sua    (them tensor GlobalAveragePool vao graph.output)
-Model feat duoc tao bang cach them chinh tensor cua node GlobalAveragePool vao danh sach
-graph.output, giu nguyen trong so => khong can huan luyen lai, chi doi "cua ra".
-
-Tien xu ly (theo chuan ImageNet): resize INTER_AREA ve 224x224 -> chia 255 -> tru mean
-[0.485, 0.456, 0.406] -> chia std [0.229, 0.224, 0.225].
-Vector ket qua duoc chuan hoa L2 => dung do tuong dong cosine (config.SET_METRIC["deep"]).
-
-Bo dac trung nay la TUY CHON - he thong van chay du khi khong co no:
-  - features.available_sets() tu dong bo qua "deep" khi chua san sang;
-  - deep.is_available() tra ve False, con deep.extract() nem RuntimeError co thong bao ro.
+Đổi kích thước ảnh về 224 × 224, áp dụng chuẩn hóa ImageNet và chạy ONNX Runtime.
+Chuẩn hóa L2 từng vector để dùng khoảng cách cosine.
 """
 from __future__ import annotations
 
@@ -48,8 +23,8 @@ MODEL_URL = ("https://github.com/onnx/models/raw/main/validated/vision/"
              "classification/mobilenet/model/mobilenetv2-12.onnx")
 MODEL_NAME = "mobilenetv2-12.onnx"
 FEAT_NAME = "mobilenetv2-12-feat.onnx"
-MIN_MODEL_BYTES = 1 << 20  # duoi 1 MB coi nhu file tai do dang / hong
-DOWNLOAD_TIMEOUT = 120  # giay
+MIN_MODEL_BYTES = 1 << 20  # Tệp dưới ngưỡng có thể tải dở hoặc bị hỏng.
+DOWNLOAD_TIMEOUT = 120  # Thời gian chờ tải tính bằng giây.
 DOWNLOAD_CHUNK = 1 << 20
 
 INPUT_SIZE = 224
@@ -59,23 +34,22 @@ EPS = 1e-12
 
 GAP_OP = "GlobalAveragePool"
 
-# mode -> (ten khoi trong layout, so chieu)
+# Ánh xạ chế độ đầu ra tới tên khối và số chiều.
 BLOCKS = {
     "gap": ("mobilenetv2_gap", 1280),
     "logits": ("mobilenetv2_logits", 1000),
 }
 
-_SESSION = None  # onnxruntime.InferenceSession, khoi tao muon (lazy)
-_MODE = None  # "gap" | "logits"
-_STATE = None  # None = chua thu; True/False = ket qua da cache
-_ERROR = ""  # ly do that bai, dung cho thong bao RuntimeError
+_SESSION = None  # Khởi tạo InferenceSession khi dùng lần đầu.
+_MODE = None  # Chế độ đầu ra là GAP hoặc logits.
+_STATE = None  # None nghĩa là chưa thử nạp. True hoặc False là kết quả đã ghi nhớ.
+_ERROR = ""  # Lý do nạp thất bại được dùng trong thông báo RuntimeError.
 
 
 def ensure_model() -> Path:
-    """Dam bao model da co trong config.MODEL_DIR; tra ve file dung de chay.
+    """Trả về đường dẫn mô hình chạy được trong config.MODEL_DIR.
 
-    Tai mobilenetv2-12.onnx neu chua co, roi thu tao ban "feat" co lop GlobalAveragePool.
-    Tra ve duong dan ban feat neu tao duoc, nguoc lai tra ve ban goc (logits 1000 chieu).
+    Tải mô hình gốc nếu cần và ưu tiên phiên bản xuất tensor GlobalAveragePool nếu tạo được.
     """
     src = _model_path()
     if not _is_complete(src):
@@ -87,15 +61,15 @@ def ensure_model() -> Path:
 
 
 def is_available() -> bool:
-    """True neu tao duoc session (model da tai + onnxruntime hoat dong). Khong bao gio nem loi."""
+    """Trả về True nếu tạo được phiên suy luận. Lỗi nạp được chuyển thành False."""
     try:
         return _load() is not None
-    except Exception:  # noqa: BLE001 - ham nay cam ket khong nem loi
+    except Exception:  # noqa: BLE001 - Hàm chuyển lỗi nạp thành trạng thái không khả dụng.
         return False
 
 
 def preprocess(rgb: np.ndarray) -> np.ndarray:
-    """Anh RGB uint8 HxWx3 -> float32 NCHW (1, 3, 224, 224) chuan ImageNet."""
+    """Chuẩn hóa RGB uint8 thành tensor float32 NCHW kích thước 1 × 3 × 224 × 224 theo ImageNet."""
     img = cv2.resize(rgb, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_AREA)
     x = img.astype(np.float32) / 255.0
     x = (x - IMAGENET_MEAN) / IMAGENET_STD
@@ -103,7 +77,7 @@ def preprocess(rgb: np.ndarray) -> np.ndarray:
 
 
 def extract_batch(rgbs: list[np.ndarray]) -> np.ndarray:
-    """Chay model tren ca lo anh; tra ve float32 (N, D) da chuan hoa L2 tung dong."""
+    """Chạy suy luận cho một lô ảnh và trả về ma trận float32 đã chuẩn hóa L2 từng hàng."""
     state = _load()
     if state is None:
         raise RuntimeError(_unavailable_message())
@@ -111,23 +85,24 @@ def extract_batch(rgbs: list[np.ndarray]) -> np.ndarray:
     dim = BLOCKS[mode][1]
     if not rgbs:
         return np.zeros((0, dim), np.float32)
+    # Ghép tensor đã chuẩn bị thành một lô ảnh.
     x = np.concatenate([preprocess(rgb) for rgb in rgbs], axis=0)
     if _batch_is_fixed_one(sess):
-        # model chi nhan batch = 1 -> chay tung anh roi ghep lai
+        # Chạy tuần tự rồi ghép kết quả nếu mô hình chỉ nhận lô một ảnh.
         y = np.concatenate([_run(sess, x[i:i + 1]) for i in range(x.shape[0])], axis=0)
     else:
         y = _run(sess, x)
-    y = y.reshape(y.shape[0], -1).astype(np.float32)  # GAP: (N,1280,1,1) -> (N,1280)
+    y = y.reshape(y.shape[0], -1).astype(np.float32)  # Bỏ hai trục kích thước 1 của đầu ra GAP.
+    # Đưa độ dài mỗi vector về 1 để so sánh theo hướng.
+    # Dùng giá trị nhỏ nhất EPS để tránh chia cho 0.
     norms = np.linalg.norm(y, axis=1, keepdims=True)
     return (y / np.maximum(norms, EPS)).astype(np.float32)
 
 
 def extract(rgb: np.ndarray, mask: np.ndarray | None = None) -> tuple[np.ndarray, list[tuple[str, int]]]:
-    """Vector embedding cua mot anh + layout.
+    """Trả về vector embedding của một ảnh và bố cục khối.
 
-    Giong chu ky cac bo dac trung khac (color/shape/texture), nhung `mask` bi BO QUA:
-    mang da hoc duoc cach tap trung vao vat the chinh, va embedding chi co y nghia khi
-    tinh tren TOAN BO anh (cat theo mask se lam lech phan phoi so voi luc huan luyen).
+    Hàm nhận mask để dùng chung giao diện với các bộ khác. Mạng nhận toàn bộ ảnh RGB được truyền vào.
     """
     state = _load()
     if state is None:
@@ -137,7 +112,7 @@ def extract(rgb: np.ndarray, mask: np.ndarray | None = None) -> tuple[np.ndarray
     return vec.astype(np.float32), [(block, dim)]
 
 
-# ---------------------------------------------------------------- duong dan / tai model
+# Đường dẫn và tải mô hình.
 
 def _model_path() -> Path:
     return Path(config.MODEL_DIR) / MODEL_NAME
@@ -148,7 +123,7 @@ def _feat_path() -> Path:
 
 
 def _is_complete(path: Path) -> bool:
-    """File ton tai va lon hon nguong toi thieu (tranh file tai do dang)."""
+    """Kiểm tra tệp có tồn tại và lớn hơn ngưỡng tối thiểu."""
     try:
         return path.is_file() and path.stat().st_size > MIN_MODEL_BYTES
     except OSError:
@@ -156,7 +131,7 @@ def _is_complete(path: Path) -> bool:
 
 
 def _download(dest: Path) -> None:
-    """Tai model ve dest theo tung khoi, ghi ra file tam roi thay the (atomic)."""
+    """Tải theo khối vào tệp tạm rồi thay thế đích sau khi kiểm tra."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(MODEL_URL, headers={"User-Agent": config.USER_AGENT})
@@ -177,17 +152,16 @@ def _download(dest: Path) -> None:
     print(f"[deep] da tai {dest} ({dest.stat().st_size} bytes)", flush=True)
 
 
-# ---------------------------------------------------------------- tao model "feat" (co GAP)
+# Tạo phiên bản mô hình xuất tensor GAP.
 
 def _build_feat(src: Path) -> Path | None:
-    """Them tensor GlobalAveragePool vao graph.output cua model goc va luu thanh *_feat.onnx.
+    """Đặt tensor GlobalAveragePool làm đầu ra và lưu bản ONNX đặc trưng.
 
-    Khong huan luyen lai, khong doi trong so - chi mo them mot "cua ra" o giua mang.
-    Tra ve duong dan model feat neu tao duoc, None neu thieu goi onnx hoac loi.
+    Giữ nguyên các trọng số. Trả về None nếu không có công cụ hoặc không tạo được bản mới.
     """
     feat = _feat_path()
     try:
-        import onnx  # noqa: WPS433 - tuy chon, chi can khi tao model feat
+        import onnx  # noqa: WPS433 - Chỉ cần ONNX khi tạo phiên bản xuất GAP.
     except ImportError:
         if _pip_install_onnx():
             try:
@@ -207,7 +181,7 @@ def _build_feat(src: Path) -> Path | None:
         onnx.checker.check_model(model)
         feat.parent.mkdir(parents=True, exist_ok=True)
         onnx.save(model, str(feat))
-    except Exception as exc:  # noqa: BLE001 - moi loi o day deu chi khien ta lui ve logits
+    except Exception as exc:  # noqa: BLE001 - Dùng đầu ra logits khi tạo bản đặc trưng thất bại.
         print(f"[deep] khong tao duoc model feat ({exc}) -> dung logits 1000 chieu", flush=True)
         return None
     print(f"[deep] da tao model feat: {feat} (dau ra {out_name} = lop GAP)", flush=True)
@@ -215,19 +189,19 @@ def _build_feat(src: Path) -> Path | None:
 
 
 def _add_gap_output(graph) -> str | None:
-    """Chuyen graph.output sang tensor cua lop GlobalAveragePool. None neu khong tim thay."""
+    """Chuyển đầu ra đồ thị sang tensor GlobalAveragePool. Trả về None nếu không tìm thấy lớp."""
     for node in graph.node:
         if node.op_type != GAP_OP:
             continue
         if len(node.output) >= 1 and node.output[0]:
-            del graph.output[:]  # bo dau ra cu (logits), chi giu lai "cua ra" GAP
+            del graph.output[:]  # Bỏ đầu ra logits cũ để chỉ giữ tensor GAP.
             return node.output[0]
     print(f"[deep] model khong co node {GAP_OP}", flush=True)
     return None
 
 
 def _gap_value_info(onnx, model, out_name: str):
-    """ValueInfo float cho tensor GAP; suy shape bang onnx.shape_inference neu co the."""
+    """Tạo ValueInfo kiểu float cho tensor GAP và suy ra kích thước nếu có thể."""
     try:
         inferred = onnx.shape_inference.infer_shapes(model)
         for value in list(inferred.graph.value_info) + list(inferred.graph.output):
@@ -236,14 +210,14 @@ def _gap_value_info(onnx, model, out_name: str):
                 info.CopyFrom(value)
                 info.type.ClearField("denotation")
                 return info
-    except Exception:  # noqa: BLE001 - khong suy duoc thi dung shape toi thieu
+    except Exception:  # noqa: BLE001 - Dùng kích thước dự phòng nếu phép suy luận thất bại.
         pass
     dims = [1, BLOCKS["gap"][1]]
     return onnx.helper.make_tensor_value_info(out_name, onnx.TensorProto.FLOAT, dims)
 
 
 def _pip_install_onnx() -> bool:
-    """Thu `pip install onnx` dung dung trinh Python dang chay. True neu lenh chay thanh cong."""
+    """Thử cài onnx bằng pip của trình Python hiện tại và trả về trạng thái thành công."""
     try:
         proc = subprocess.run([sys.executable, "-m", "pip", "install", "onnx"],
                               capture_output=True, text=True, timeout=600)
@@ -258,11 +232,11 @@ def _pip_install_onnx() -> bool:
     return True
 
 
-# ---------------------------------------------------------------- session (lazy, cache)
+# Phiên suy luận được tạo khi cần và dùng lại.
 
 def _load():
-    """Tao (va cache) InferenceSession; tra ve (session, mode) hoac None neu khong san sang."""
-    global _SESSION, _MODE, _STATE, _ERROR  # noqa: PLW0603 - cache o muc module theo yeu cau
+    """Nạp và lưu phiên suy luận cùng chế độ đầu ra. Trả về None nếu không khả dụng."""
+    global _SESSION, _MODE, _STATE, _ERROR  # noqa: PLW0603 - Ghi nhớ phiên suy luận ở phạm vi mô-đun.
     if _STATE is not None:
         return (_SESSION, _MODE) if _STATE else None
     try:
@@ -282,24 +256,25 @@ def _load():
         _SESSION, _STATE, _ERROR = sess, True, ""
         print(f"[deep] san sang: {path.name} -> {output.name} ({_MODE}, {dim} chieu)", flush=True)
         return sess, _MODE
-    except Exception as exc:  # noqa: BLE001 - moi loi -> bo qua bo dac trung nay, khong lam sap app
+    except Exception as exc:  # noqa: BLE001 - Ghi lại lỗi để mã gọi có thể bỏ qua bộ embedding.
         _STATE, _SESSION, _ERROR = False, None, f"{type(exc).__name__}: {exc}"
         return None
 
 
 def _output_dim(shape) -> int:
-    """So chieu DAC TRUNG cua dau ra: logits la truc cuoi, GAP (N,C,1,1) la truc kenh C."""
+    """Đọc số chiều đặc trưng từ đầu ra logits hoặc từ trục kênh của GAP."""
     dims = [d for d in (shape or []) if isinstance(d, int) and d > 1]
     return int(dims[-1]) if dims else 0
 
 
+# Chạy ONNX Runtime và lấy tensor đầu ra đầu tiên.
 def _run(sess, x: np.ndarray) -> np.ndarray:
     name = sess.get_inputs()[0].name
     return np.asarray(sess.run(None, {name: x})[0])
 
 
 def _batch_is_fixed_one(sess) -> bool:
-    """True neu truc batch cua input bi ghim = 1 (theo dim_value); batch dong -> False."""
+    """Kiểm tra mô hình có cố định kích thước lô bằng 1 hay không."""
     shape = sess.get_inputs()[0].shape
     if not shape:
         return False

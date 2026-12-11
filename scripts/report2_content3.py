@@ -1,4 +1,6 @@
-"""Bao cao 2 - muc 3: trich rut dac trung va he CSDL quan tri dac trung (noi dung 3 cua de bai)."""
+"""Dựng mục 3 của Báo cáo 2 về trích rút và quản trị đặc trưng."""
+# Trình bày các thuật toán, lược đồ SQLite, chuẩn hóa và chỉ mục.
+# Đọc số liệu thực nghiệm từ CSDL và thư mục results.
 from __future__ import annotations
 
 from build_docs import FIG
@@ -8,7 +10,7 @@ from treedb import config, db
 
 
 def _timing(ctx: dict) -> dict:
-    """Thoi gian do tren anh truy van thu (ms), lay tu vi du truy van da luu."""
+    """Lấy thời gian xử lý từng bước từ ví dụ truy vấn đã lưu."""
     return ctx["example_json"][ctx["examples"][0]["stem"]]["timing_ms"]
 
 
@@ -178,7 +180,7 @@ def _sample_record(r: Report, ctx: dict):
 
 
 def _weights_rationale(r: Report, ctx: dict):
-    """Vi sao chon 0,3/0,25/0,2/0,25 va do nhay cua ket qua voi trong so."""
+    """Giải thích trọng số mặc định và đối chiếu với cấu hình trọng số đều."""
     fs = ctx["eval"]["feature_sets"]
     w = config.DEFAULT_WEIGHTS
     hand = w["color"] + w["shape"] + w["texture"]

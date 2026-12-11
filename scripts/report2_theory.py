@@ -1,9 +1,9 @@
-"""Bao cao 2 - muc 2: co so ly thuyet ap dung tu bai giang (TS. Nguyen Dinh Hoa).
+"""Dựng mục 2 của Báo cáo 2 về cơ sở lý thuyết.
 
-Trich dan dang [1, bai X, tr. Y]: Y la so trang in tren slide (khong phai so trang cua tep PDF).
-Cac ky thuat KHONG co trong slide (PCA, k-means++, P@k/mAP, cong thuc ket hop co trong so, SegFormer,
-MobileNetV2...) duoc ghi ro la phan mo rong cua nhom kem tai lieu ngoai.
+Số trang trong trích dẫn bài giảng là số in trên slide.
+Các kỹ thuật nhóm bổ sung, như PCA, SegFormer và MobileNetV2, có tài liệu tham khảo riêng.
 """
+# Trình bày các khái niệm dùng trong hệ thống và dẫn tới trang tương ứng trong bài giảng.
 from __future__ import annotations
 
 from docx_helpers import Report

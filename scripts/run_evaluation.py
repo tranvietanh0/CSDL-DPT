@@ -1,4 +1,4 @@
-"""Buoc 4c: danh gia he thong (leave-one-out tren anh co nhan chi).   python scripts/run_evaluation.py"""
+"""Chạy đánh giá bỏ-một và trên ảnh giữ riêng bằng python scripts/run_evaluation.py."""
 import sys
 from pathlib import Path
 

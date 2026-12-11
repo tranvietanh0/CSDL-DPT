@@ -1,4 +1,6 @@
-"""Tien ich python-docx dung de sinh bao cao (tieu de, doan van, bang, hinh, code, cong thuc)."""
+"""Tiện ích dựng tiêu đề, đoạn văn, bảng, hình, mã và công thức trong tài liệu Word."""
+# Lớp Report dùng python-docx để định dạng nội dung và chèn công thức Word.
+# Giá trị layout chọn quy tắc dàn trang của từng báo cáo.
 from __future__ import annotations
 
 import glob
@@ -16,7 +18,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 @lru_cache(maxsize=1)
 def _mml2omml():
-    """Bo chuyen MathML -> OMML (MML2OMML.XSL di kem MS Office); None neu thieu Office / lxml / latex2mathml."""
+    """Nạp bảng chuyển đổi MathML sang OMML kèm Microsoft Office. Trả về None nếu thiếu thành phần cần thiết."""
     try:
         from latex2mathml.converter import convert  # noqa: F401
         from lxml import etree
@@ -34,7 +36,7 @@ def _mml2omml():
 
 
 def latex_to_omml(latex: str):
-    """LaTeX -> phan tu m:oMath cua Word, hoac None neu may khong chuyen duoc (khi do dung ban van ban)."""
+    """Chuyển LaTeX thành phần tử m:oMath của Word. Trả về None để bên gọi dùng văn bản dự phòng."""
     xslt = _mml2omml()
     if xslt is None:
         return None
@@ -44,32 +46,31 @@ def latex_to_omml(latex: str):
 
 FONT = "Times New Roman"
 BODY_PT = 14
-FIRST_LINE_CM = 1.27  # thut dau dong doan van than bai
-TEXT_WIDTH_CM = 16.0  # A4 21 cm - le trai 3 cm - le phai 2 cm
-KEEP_TABLE_ROWS = 12  # bang tu chung nay dong tro xuong duoc giu tron mot trang (khong tach)
-KEEP_DATA_ROWS_R2 = 8  # bo cuc "report2": bang co toi da chung nay dong du lieu giu tron mot trang
+FIRST_LINE_CM = 1.27  # Độ thụt đầu dòng của đoạn thân bài.
+TEXT_WIDTH_CM = 16.0  # Chiều rộng A4 là 21 cm, với lề trái 3 cm và lề phải 2 cm.
+KEEP_TABLE_ROWS = 12  # Giữ nguyên bảng ngắn trên một trang.
+KEEP_DATA_ROWS_R2 = 8  # Ngưỡng số dòng dữ liệu của bảng ngắn trong bố cục Báo cáo 2.
 
 
 class Report:
     def __init__(self, layout: str = "report1"):
-        """layout: cach dan trang, giu dung ban da nop cua tung bao cao.
-        "report1": che do Word 2013+, hinh khong tach khoi chu thich; moi dong bang khong bi cat ngang trang,
-                   dong tieu de lap lai, bang <= 12 dong giu tron mot trang.
-        "report2": che do tuong thich mac dinh cua python-docx; bang <= 8 dong du lieu giu tron mot trang,
-                   bang lon hon chi lap lai dong tieu de.
+        """Chọn quy tắc dàn trang của từng báo cáo.
+
+        Báo cáo 1 dùng chế độ Word 2013+, giữ hình cùng chú thích, giữ nguyên từng hàng và lặp tiêu đề bảng theo trang.
+        Báo cáo 2 dùng chế độ tương thích mặc định. Bảng ngắn nằm trên một trang, bảng dài lặp tiêu đề.
         """
         assert layout in ("report1", "report2"), layout
         self.layout = layout
         self.doc = Document()
         self.fig_no = 0
         self.tab_no = 0
-        self.headings: list[tuple[int, str]] = []  # (cap, tieu de) theo thu tu xuat hien -> muc luc
+        self.headings: list[tuple[int, str]] = []  # Lưu cấp và tên tiêu đề theo thứ tự để dựng mục lục.
         self._setup_styles()
         if layout == "report1":
             self._modern_compat()
 
     def _modern_compat(self):
-        """Mau mac dinh cua python-docx de Word mo o 'Che do Tuong thich'; dat compatibilityMode = 15 (Word 2013+)."""
+        """Đặt compatibilityMode = 15 để Word dùng chế độ tương thích Word 2013 trở lên."""
         settings = self.doc.settings.element
         compat = settings.find(qn("w:compat"))
         if compat is None:
@@ -85,15 +86,15 @@ class Report:
         cs.set(qn("w:val"), "15")
         compat.append(cs)
 
-    # ---- style ---------------------------------------------------------------------------
+    # Thiết lập kiểu trình bày.
     def _setup_styles(self):
         d = self.doc
         for s in d.sections:
-            s.page_width, s.page_height = Cm(21.0), Cm(29.7)  # A4 (mac dinh python-docx la Letter)
+            s.page_width, s.page_height = Cm(21.0), Cm(29.7)  # Chọn khổ A4.
             s.top_margin = s.bottom_margin = Cm(2.0)
             s.left_margin = Cm(3.0)
             s.right_margin = Cm(2.0)
-        # Kich thuoc, gian dong theo mau bao cao cua khoa (TNR 14, H1 20 can giua, H2 16, H3 14, chu thich 13)
+        # Đặt cỡ chữ và giãn dòng theo mẫu báo cáo của khoa.
         cap = d.styles["Caption"]
         cap.font.name = FONT
         cap.font.size = Pt(13)
@@ -121,7 +122,7 @@ class Report:
                 h.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
             fonts = h.element.rPr.rFonts
             fonts.set(qn("w:eastAsia"), FONT)
-            for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):  # theme font de len FONT
+            for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):  # Loại thuộc tính phông theo chủ đề để dùng đúng phông đã đặt.
                 fonts.attrib.pop(qn(attr), None)
             h.paragraph_format.space_before = Pt(before)
             h.paragraph_format.space_after = Pt(after)
@@ -129,9 +130,9 @@ class Report:
             d.styles[name].font.name = FONT
             d.styles[name].font.size = Pt(BODY_PT)
 
-    # ---- khoi noi dung ---------------------------------------------------------------------
+    # Các khối nội dung.
     def h(self, level: int, text: str):
-        """Tieu de; cap 1 luon bat dau trang moi (khong chen them neu vua co ngat trang)."""
+        """Tạo tiêu đề. Tiêu đề cấp 1 bắt đầu trang mới nếu chưa có ngắt trang ngay trước đó."""
         if level == 1 and not self._at_page_start():
             self.page_break()
         self.headings.append((level, text))
@@ -139,11 +140,11 @@ class Report:
 
     def _at_page_start(self) -> bool:
         body = self.doc.element.body
-        last = body[-2] if len(body) > 1 else None  # phan tu cuoi la sectPr
+        last = body[-2] if len(body) > 1 else None  # Phần tử sectPr luôn nằm cuối thân tài liệu.
         return last is None or bool(last.xpath('.//w:br[@w:type="page"]'))
 
     def cover_frame(self, path: str | Path, width_cm: float, height_cm: float):
-        """Anh khung bia nam sau chu, can giua vung le (giong mau bia PTIT)."""
+        """Đặt ảnh khung bìa sau chữ và căn giữa vùng lề."""
         para = self.doc.add_paragraph()
         para.paragraph_format.space_after = Pt(0)
         inline = para.add_run().add_picture(str(path), width=Cm(width_cm), height=Cm(height_cm))._inline
@@ -172,7 +173,7 @@ class Report:
         return para
 
     def toc_line(self, text: str, page: str, level: int = 1):
-        """Mot dong muc luc: tieu de ... so trang (tab phai co dau cham dan)."""
+        """Thêm một dòng mục lục với tab căn phải và dấu chấm dẫn trước số trang."""
         para = self.doc.add_paragraph()
         fmt = para.paragraph_format
         fmt.left_indent = Cm(0.75 * (level - 1))
@@ -183,7 +184,7 @@ class Report:
         return para
 
     def page_numbers(self):
-        """So trang o giua chan trang, an tren trang bia."""
+        """Đặt số trang giữa chân trang và ẩn trên trang bìa."""
         sec = self.doc.sections[0]
         sec.different_first_page_header_footer = True
         para = sec.footer.paragraphs[0]
@@ -214,12 +215,12 @@ class Report:
             para.alignment = WD_ALIGN_PARAGRAPH.LEFT
         else:
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            if text and style is None and not bold:  # doan than bai: thut dong dau
+            if text and style is None and not bold:  # Thụt đầu dòng của đoạn thân bài.
                 para.paragraph_format.first_line_indent = Cm(FIRST_LINE_CM)
         return para
 
     def rich(self, parts: list[tuple[str, dict]]):
-        """parts = [(text, {"bold":..,"italic":..,"code":..}), ...]"""
+        """Mỗi phần gồm văn bản và từ điển tùy chọn định dạng như bold, italic hoặc code."""
         para = self.doc.add_paragraph()
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         para.paragraph_format.first_line_indent = Cm(FIRST_LINE_CM)
@@ -244,7 +245,7 @@ class Report:
                 para.add_run(it)
 
     def numbered(self, items: list[str]):
-        """Moi danh sach danh so lai tu 1 (mac dinh Word noi tiep so giua cac danh sach cung style)."""
+        """Bắt đầu lại đánh số từ 1 cho từng danh sách."""
         numbering = self.doc.part.numbering_part.numbering_definitions._numbering
         style_num = self.doc.styles["List Number"].element.pPr.numPr.numId.val
         num = numbering.add_num(numbering.num_having_numId(style_num).abstractNumId.val)
@@ -281,7 +282,7 @@ class Report:
             self.tab_no += 1
             cap = self.doc.add_paragraph(style="Caption")
             cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            cap.paragraph_format.keep_with_next = True      # chu thich khong tach khoi bang
+            cap.paragraph_format.keep_with_next = True      # Giữ chú thích cùng bảng trên một trang.
             r = cap.add_run(f"Bảng {self.tab_no}. {caption}")
             r.bold = r.italic = True
         t = self.doc.add_table(rows=1, cols=len(headers))
@@ -294,7 +295,7 @@ class Report:
             run.bold = True
             run.font.size = Pt(size)
             cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            cell.paragraphs[0].paragraph_format.keep_with_next = True  # tieu de di cung dong dau tien
+            cell.paragraphs[0].paragraph_format.keep_with_next = True  # Giữ tiêu đề bảng cùng hàng dữ liệu đầu tiên.
             self._shade(cell.paragraphs[0], "DCE6F1")
             self._cell_shade(cell, "DCE6F1")
         for row in rows:
@@ -307,19 +308,19 @@ class Report:
                     cells[i].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
         full = self.layout == "report1"
         keep_whole = len(t.rows) <= KEEP_TABLE_ROWS if full else len(rows) <= KEEP_DATA_ROWS_R2
-        for k, row in enumerate(t.rows):    # dong tieu de lap lai khi bang sang trang; khong cat ngang mot dong
+        for k, row in enumerate(t.rows):    # Lặp tiêu đề bảng trên trang mới và giữ mỗi hàng liền mạch.
             if full or (k == 0 and not keep_whole):
                 trPr = row._tr.get_or_add_trPr()
                 trPr.append(OxmlElement("w:cantSplit"))
                 if k == 0:
                     trPr.append(OxmlElement("w:tblHeader"))
-            if keep_whole and k < len(t.rows) - 1:     # bang ngan: giu tron tren mot trang
+            if keep_whole and k < len(t.rows) - 1:     # Giữ bảng ngắn trên một trang.
                 for cell in row.cells:
                     for para in cell.paragraphs:
                         para.paragraph_format.keep_with_next = True
         if widths:
             t.autofit = False
-            for col, w in zip(t._tbl.tblGrid.gridCol_lst, widths):  # LibreOffice doc do rong tu tblGrid
+            for col, w in zip(t._tbl.tblGrid.gridCol_lst, widths):  # LibreOffice đọc độ rộng cột từ tblGrid.
                 col.w = Cm(w)
             for row in t.rows:
                 for i, w in enumerate(widths):
@@ -344,7 +345,7 @@ class Report:
         self.fig_no += 1
         para = self.doc.add_paragraph()
         para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        para.paragraph_format.keep_with_next = self.layout == "report1"   # hinh khong tach khoi chu thich
+        para.paragraph_format.keep_with_next = self.layout == "report1"   # Giữ hình cùng chú thích.
         para.add_run().add_picture(str(path), width=Cm(width_cm))
         cap = self.doc.add_paragraph(style="Caption")
         cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -352,7 +353,7 @@ class Report:
         r.italic = True
 
     def pm(self, text: str):
-        """Doan van co ky hieu toan noi dong viet trong $...$ (LaTeX); khong chuyen duoc thi giu chu nghieng."""
+        """Chèn công thức LaTeX nội dòng trong cặp dấu $. Khi chuyển đổi thất bại, dùng chữ nghiêng."""
         para = self.doc.add_paragraph()
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         para.paragraph_format.first_line_indent = Cm(FIRST_LINE_CM)
@@ -367,7 +368,7 @@ class Report:
         return para
 
     def eq(self, latex: str, fallback: str):
-        """Cong thuc dong rieng, can giua: equation that cua Word (OMML) neu chuyen duoc, nguoc lai ghi fallback."""
+        """Chèn công thức Word OMML trên dòng riêng và căn giữa. Dùng văn bản dự phòng khi cần."""
         para = self.doc.add_paragraph()
         para.alignment = WD_ALIGN_PARAGRAPH.CENTER
         para.paragraph_format.keep_together = True
@@ -375,7 +376,7 @@ class Report:
         if omath is None:
             para.add_run(fallback).italic = True
             return para
-        for pr in omath.iter(qn("m:naryPr")):      # can tren / duoi cua dau tong dat tren / duoi (dang hien thi)
+        for pr in omath.iter(qn("m:naryPr")):      # Đặt cận của dấu tổng phía trên và phía dưới trong chế độ hiển thị.
             loc = pr.find(qn("m:limLoc"))
             if loc is None:
                 loc = OxmlElement("m:limLoc")

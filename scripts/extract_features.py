@@ -1,14 +1,11 @@
-"""Buoc 2-3: tach nen + trich rut dac trung cho toan bo anh trong data/images va luu vao CSDL SQLite.
+"""Tách nền và trích rút đặc trưng từ ảnh trong data/images để tạo CSDL SQLite.
 
-Moi anh duoc tach nen (segment.remove_background) va luu o data/images_nobg (chi con cay tren nen trang);
-CSDL tro toi anh da tach nen va moi dac trung duoc tinh tren anh do.
+Chạy python scripts/extract_features.py [--workers N] [--no-deep] [--limit N] [--no-gate].
+Ảnh tách nền được ghi vào data/images_nobg. CSDL lưu đường dẫn tới các ảnh đạt cổng kiểm soát.
+Cổng kiểm tra phương án phân đoạn, tỷ lệ vùng cây từ 4% đến 90% và độ lệch tâm không quá 30% mỗi trục.
+Ảnh bị loại được ghi vào results/excluded_images.csv.
 
-    python scripts/extract_features.py [--workers N] [--no-deep] [--limit N] [--no-gate]
-
-Cong kiem soat chat luong (quality gate) sau phan doan: anh chi duoc dua vao CSDL khi
-  0.04 <= ti le vung cay <= 0.90  va  tam vung cay lech khoi tam anh <= 30% (moi truc)
-  va phan doan tim thay cay (khong phai mat na chu nhat mac dinh)
--> dam bao "moi anh gom 1 cay hoan chinh nam giua anh". Anh bi loai ghi o results/excluded_images.csv.
+Lệnh này dựng lại CSDL từ đầu. Chạy build_index.py sau khi trích đặc trưng.
 """
 from __future__ import annotations
 
@@ -28,13 +25,16 @@ from treedb.index import fit_stats  # noqa: E402
 from PIL import Image  # noqa: E402
 from treedb.segment import remove_background  # noqa: E402
 
+# Tính ba bộ thủ công song song, sau đó tính embedding sâu theo lô.
 HANDCRAFTED = ["color", "shape", "texture"]
 GATE_COVERAGE = (0.04, 0.90)
 GATE_OFFSET = 0.30
 NO_TREE = "default_rect"
-MAX_WORKERS = max(1, min(6, mp.cpu_count() - 1))   # moi tien trinh nap rieng SegFormer: nhieu hon de het RAM
+MAX_WORKERS = max(1, min(6, mp.cpu_count() - 1))   # Giới hạn số tiến trình vì mỗi tiến trình nạp một bản mô hình SegFormer.
 
 
+# Tách nền trong tiến trình con, lưu ảnh nền trắng rồi trích ba bộ đặc trưng thủ công.
+# Trả thêm tỷ lệ vùng cây và độ lệch tâm để cổng kiểm soát sử dụng.
 def _work(filename: str):
     clean, mask, cut, method = remove_background(load_rgb(config.IMG_DIR / filename))
     Image.fromarray(clean).save(config.NOBG_DIR / filename, "JPEG", quality=config.JPEG_QUALITY, optimize=True)
@@ -44,6 +44,7 @@ def _work(filename: str):
             {s: v for s, (v, _) in feats.items()}, {s: lay for s, (_, lay) in feats.items()})
 
 
+# Yêu cầu có vùng cây, tỷ lệ diện tích hợp lệ và tâm cây trong giới hạn.
 def passes_gate(cov: float, off: tuple[float, float], method: str) -> bool:
     return method != NO_TREE and GATE_COVERAGE[0] <= cov <= GATE_COVERAGE[1] and abs(off[0]) <= GATE_OFFSET and abs(off[1]) <= GATE_OFFSET
 
@@ -68,6 +69,7 @@ def main():
     extracted: dict[str, tuple] = {}
     layouts: dict = {}
     done = 0
+    # Tách nền và trích ba bộ đặc trưng thủ công bằng nhiều tiến trình.
     with mp.Pool(args.workers) as pool:
         for filename, cov, off, method, feats, lays in pool.imap(_work, filenames, chunksize=4):
             extracted[filename] = (cov, off, feats, method)
@@ -77,6 +79,7 @@ def main():
                 el = time.perf_counter() - t0
                 print(f"[extract] {done}/{len(filenames)}  {el:.0f}s  ({el / done * 1000:.0f} ms/anh)", flush=True)
 
+    # Áp cổng kiểm soát, ghi ảnh bị loại và thống kê phương án tách nền.
     kept, excluded = [], []
     for fn in filenames:
         cov, off, _, method = extracted[fn]
@@ -96,6 +99,7 @@ def main():
     if len(kept) < config.MIN_IMAGES:
         print(f"[WARN] sau cong kiem soat con {len(kept)} < {config.MIN_IMAGES} anh", flush=True)
 
+    # Tạo CSDL mới, ghi đường dẫn ảnh đã tách nền và lưu ba bộ vector thủ công.
     if config.DB_PATH.exists():
         config.DB_PATH.unlink()
     conn = db.connect()
@@ -116,6 +120,7 @@ def main():
         db.put_features_bulk(conn, rows_s)
     conn.commit()
 
+    # Tính embedding MobileNetV2 cho các lô tối đa 32 ảnh đã tách nền.
     if not args.no_deep:
         from treedb.features import deep
         if deep.is_available():
@@ -138,6 +143,7 @@ def main():
         else:
             print("[deep] khong kha dung (bo qua)", flush=True)
 
+    # Tính và lưu mean, std, scale của mỗi bộ vào feature_stats.
     for fs in db.list_feature_sets(conn):
         s = fs["set_name"]
         ids, X = db.get_feature_matrix(conn, s)

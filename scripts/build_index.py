@@ -1,6 +1,7 @@
-"""Buoc 3b: xay dung chi muc kd-tree (PCA) va phan cum K-means tren CSDL dac trung.
+"""Xây bốn chỉ mục cho CSDL đặc trưng gồm cây k-d, cây R, cây tứ phân trên PCA và phân cụm K-means.
 
-    python scripts/build_index.py [--k 8] [--pca 32]
+Chạy python scripts/build_index.py [--k 8] [--pca 32] sau extract_features.py.
+SQLite lưu chỉ mục và phân cụm. results/index_meta.json lưu các thông số để đối chiếu.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ def main():
     ap.add_argument("--pca", type=int, default=config.KDTREE_PCA_DIM)
     args = ap.parse_args()
     conn = db.connect()
+    # Nạp vector và thống kê chuẩn hóa trước khi xây chỉ mục.
     space = FeatureSpace(conn)
     print(f"[space] bo dac trung: {space.sets}; trong so: {space.weights}; n = {len(space.ids)}")
     meta = build_indexes(conn, space, k=args.k, pca_dim=args.pca)

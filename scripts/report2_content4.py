@@ -1,4 +1,6 @@
-"""Bao cao 2 - muc 4: he thong tim kiem anh tuong dong (noi dung 4a, 4b, 4c cua de bai)."""
+"""Dựng mục 4 của Báo cáo 2 về tìm kiếm ảnh tương đồng."""
+# Trình bày sơ đồ khối, kết quả trung gian và ví dụ tính từng bước.
+# Đọc số liệu đánh giá, so sánh chỉ mục và phản hồi từ thư mục results.
 from __future__ import annotations
 
 import numpy as np
@@ -11,7 +13,7 @@ from treedb.index import distance
 from treedb import config
 from treedb.visualize import BACKEND_VI
 
-# Ten day du cua cac cau hinh trong bang danh gia (bang 21)
+# Tên đầy đủ của các cấu hình trong bảng đánh giá.
 CONFIG_FULL = {"color": "Màu sắc", "shape": "Hình dạng", "texture": "Kết cấu", "deep": "Embedding MobileNetV2",
                "handcrafted(color+shape+texture)": "Màu + hình dạng + kết cấu",
                "combined(default)": "Cả 4 bộ, trọng số mặc định",
@@ -19,16 +21,16 @@ CONFIG_FULL = {"color": "Màu sắc", "shape": "Hình dạng", "texture": "Kết
                "color+shape": "Màu + hình dạng", "deep+shape": "Embedding + hình dạng",
                "deep+color+shape": "Embedding + màu + hình dạng"}
 
-# Vi du bieu do muc xam cua bai giang [1, bai 11, tr. 10]: 3 anh xam 8x8, 3 bit (8 muc)
+# Ba biểu đồ mức xám của ảnh 8 × 8, mã hóa 3 bit theo ví dụ bài giảng.
 LECTURE_H = {"H1": [8, 8, 8, 8, 8, 8, 8, 8], "H2": [6, 6, 8, 8, 10, 10, 7, 9], "H3": [10, 10, 2, 2, 10, 10, 10, 10]}
 
 SET_VI = {"color": "màu sắc", "shape": "hình dạng", "texture": "kết cấu", "deep": "embedding"}
-HUE_NAMES = ["đỏ – cam", "vàng – lục vàng", "lục", "lục – lơ", "lơ – lam", "lam", "tím", "hồng – đỏ"]  # 45°/o
+HUE_NAMES = ["đỏ – cam", "vàng – lục vàng", "lục", "lục – lơ", "lơ – lam", "lam", "tím", "hồng – đỏ"]  # Bề rộng mỗi khoảng sắc độ là 45°.
 LEVEL3 = ["thấp", "vừa", "cao"]
 
 
 def query_seconds(ctx: dict) -> tuple[float, float, float]:
-    """(nhanh nhat, cham nhat, ti le thoi gian tach nen) cua mot truy van hoan chinh tren cac anh truy van thu da luu."""
+    """Trả về thời gian truy vấn ngắn nhất, dài nhất và tỷ lệ thời gian tách nền."""
     tms = [ctx["example_json"][e["stem"]]["timing_ms"] for e in ctx["examples"]]
     totals = [t["total"] / 1000 for t in tms]
     seg_share = sum(t["remove_background"] for t in tms) / sum(t["total"] for t in tms)
@@ -36,12 +38,12 @@ def query_seconds(ctx: dict) -> tuple[float, float, float]:
 
 
 def _bin_name(j: int) -> str:
-    """O mau j = 9h + 3s + v cua bieu do HSV 8x3x3 -> mo ta bang chu."""
+    """Đổi chỉ số ô màu HSV j = 9h + 3s + v thành nhãn mô tả."""
     h, s, v = j // 9, (j // 3) % 3, j % 3
     return f"{j} (H {HUE_NAMES[h]}, S {LEVEL3[s]}, V {LEVEL3[v]})"
 
 
-# ---- 4a ---------------------------------------------------------------------------------
+# Sơ đồ khối và quy trình truy vấn.
 def sec_architecture(r: Report, ctx: dict):
     k = ctx["eval"]["k"]
     r.h(2, "4.1. Sơ đồ khối, chức năng các khối và quy trình thực hiện (yêu cầu 4a)")
@@ -101,7 +103,7 @@ def sec_architecture(r: Report, ctx: dict):
     ])
 
 
-# ---- 4b ---------------------------------------------------------------------------------
+# Ví dụ về kết quả trung gian.
 def _feature_values(r: Report, e: dict, q: dict):
     F = q["query"]["features"]
     b, s, t = F["color"]["blocks"], F["shape"]["blocks"], F["texture"]["blocks"]
@@ -228,7 +230,7 @@ def _query_meta(ctx: dict, filename: str) -> dict:
 
 
 def _same_tree_note(r: Report, ctx: dict, e: dict, q: dict):
-    """Canh bao khi anh hang 1 cung tac gia voi anh truy van (rat co the la cung mot cay)."""
+    """Nêu khả năng ảnh hạng nhất và ảnh truy vấn cùng thuộc một loạt chụp nếu trùng tác giả."""
     qm = _query_meta(ctx, e["query"])
     top = q["results"][0]["filename"]
     im = next(x for x in ctx["images"] if x["filename"] == top)
@@ -244,7 +246,7 @@ def _same_tree_note(r: Report, ctx: dict, e: dict, q: dict):
 
 
 def _lecture_check(r: Report):
-    """Chay ham distance() cua he thong tren vi du H1/H2/H3 cua bai giang de kiem chung cai dat."""
+    """Chạy distance() trên ba biểu đồ H1, H2, H3 để kiểm chứng khoảng cách."""
     H = {k: np.asarray(v, np.float32) for k, v in LECTURE_H.items()}
     pairs = [("H1", "H2"), ("H1", "H3"), ("H2", "H3")]
     rows = [[f"{a} – {b}"] + [f"{vn(distance(m, H[a], H[b][None])[0], 3)}" for m in ("l1", "l2")] for a, b in pairs]
@@ -259,7 +261,7 @@ def _lecture_check(r: Report):
         "2, 2, 0, 0, 2, 2, 1, 1 nên L1 = 10 và L2 = √(4·4 + 2·1) = √18 ≈ 4,243, khớp với kết quả của hàm.")
 
 
-# ---- 4c ---------------------------------------------------------------------------------
+# Đánh giá chất lượng truy vấn.
 def sec_evaluation(r: Report, ctx: dict):
     ev = ctx["eval"]
     k, fs, be = ev["k"], ev["feature_sets"], ev["backends"]
@@ -315,7 +317,7 @@ def sec_evaluation(r: Report, ctx: dict):
 
 
 def _index_recall(r: Report, ev: dict):
-    """Vi sao recall cua chi muc < 100%: tach rieng anh huong cua cay, PCA va kich thuoc tap ung vien."""
+    """Phân tích ảnh hưởng của cấu trúc cây, số chiều PCA và kích thước tập ứng viên đến độ phủ."""
     ir, k = ev.get("index_recall"), ev["k"]
     if not ir:
         return
@@ -333,7 +335,7 @@ def _index_recall(r: Report, ev: dict):
 
 
 def _holdout(r: Report, ev: dict):
-    """P@5 tren cac anh truy van thu nam ngoai CSDL."""
+    """Tổng hợp P@5 trên các ảnh truy vấn giữ riêng khỏi CSDL."""
     h, k = ev.get("holdout"), ev["k"]
     if not h:
         return
@@ -390,10 +392,10 @@ def _filter_feedback(r: Report, ctx: dict):
 
 
 def _quality_matrix(r: Report, ev: dict):
-    """Ma tran chat luong [1, bai 1, tr. 48] cong don tren moi truy van, cau hinh ket hop mac dinh."""
+    """Cộng các ô của ma trận chất lượng trên toàn bộ truy vấn, dùng cấu hình kết hợp mặc định."""
     k, q, n = ev["k"], ev["n_queries"], ev["n_database"]
     ca = round(ev["feature_sets"]["combined(default)"]["p_at_k"] * k * q)
-    rel = sum(c * (c - 1) for c in ev["genera"].values())   # moi truy van co (so anh cung chi - 1) anh lien quan
+    rel = sum(c * (c - 1) for c in ev["genera"].values())   # Mỗi truy vấn có số ảnh liên quan bằng số ảnh cùng chi trừ chính ảnh truy vấn.
     g_max, n_max = max(ev["genera"].items(), key=lambda kv: kv[1])
     fa, fd = k * q - ca, rel - ca
     cd = q * (n - 1) - ca - fa - fd

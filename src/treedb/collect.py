@@ -1,10 +1,8 @@
-"""Suu tam anh cay than go don le tu Wikimedia Commons (giay phep mo).
+"""Thu thập ảnh cây thân gỗ đơn lẻ từ Wikimedia Commons.
 
-Quy trinh:
-  1. Duyet cac category "Solitary trees ..." (cay moc don le, chup ngang, ca cay nam giua anh).
-  2. Lay thong tin file (kich thuoc, mime, tac gia, giay phep, category) qua MediaWiki API.
-  3. Loc so bo theo quy tac (ti le khung hinh, kich thuoc, tu khoa loai tru).
-  4. Tai ban thu nho 1024px ve data/raw/ va ghi data/raw_manifest.csv.
+Duyệt các danh mục ưu tiên, lấy kích thước, định dạng, tác giả và giấy phép qua MediaWiki API.
+Lọc theo kích thước, tỷ lệ khung và từ khóa. Tải ảnh thu nhỏ 1.024 px vào data/raw và ghi data/raw_manifest.csv.
+scripts/build_dataset.py gọi bước này trước khi chuẩn hóa ảnh bằng preprocess.py.
 """
 from __future__ import annotations
 
@@ -19,9 +17,12 @@ from pathlib import Path
 
 from . import config
 
+# Điểm truy cập MediaWiki API để lấy ảnh và thông tin nguồn từ Wikimedia Commons.
 API = "https://commons.wikimedia.org/w/api.php"
 
-# Category goc: (ten category, do sau duyet subcat)
+# Mỗi mục gồm tên danh mục gốc và độ sâu duyệt danh mục con.
+# Ưu tiên danh mục Solitary vì thường tập trung ảnh cây mọc đơn lẻ.
+# Độ sâu lớn hơn 0 cho phép duyệt xuống các danh mục con.
 SEED_CATEGORIES = [
     ("Category:Solitary Quercus robur", 0),
     ("Category:Solitary Betula pendula", 0),
@@ -37,7 +38,7 @@ SEED_CATEGORIES = [
     ("Category:Quality images of trees by species", 1),
 ]
 
-# Chi (genus) cay than go -> nhom hinh thai
+# Ánh xạ chi cây thân gỗ sang nhóm hình thái.
 CONIFER = {"Pinus", "Picea", "Abies", "Larix", "Cedrus", "Cupressus", "Taxus", "Juniperus", "Sequoia",
            "Sequoiadendron", "Araucaria", "Thuja", "Metasequoia", "Taxodium", "Pseudotsuga", "Tsuga", "Cryptomeria"}
 BROADLEAF = {"Quercus", "Betula", "Fagus", "Acer", "Tilia", "Salix", "Populus", "Juglans", "Alnus", "Fraxinus",
@@ -47,24 +48,27 @@ BROADLEAF = {"Quercus", "Betula", "Fagus", "Acer", "Tilia", "Salix", "Populus", 
              "Paulownia", "Cercis", "Gleditsia", "Nothofagus", "Erythrina", "Jacaranda", "Schinus", "Ailanthus",
              "Zelkova", "Carya", "Liquidambar", "Cornus", "Crataegus", "Dracaena", "Bombax", "Samanea", "Albizia",
              "Faidherbia", "Balanites", "Ziziphus", "Ilex", "Arbutus", "Cinnamomum", "Camphora", "Lagerstroemia"}
+# Các chi thuộc nhóm cọ được loại ở bước accept().
 PALM = {"Cocos", "Phoenix", "Washingtonia", "Roystonea", "Borassus", "Elaeis", "Arecaceae", "Hyphaene", "Syagrus"}
+# Tìm tên chi trong tiêu đề và danh mục để suy ra nhãn cho ảnh.
 GENUS_RE = re.compile(r"\b(" + "|".join(sorted(CONIFER | BROADLEAF | PALM)) + r")\b")
 
+# Từ khóa trong tên tệp chỉ ảnh cận cảnh hoặc nội dung ngoài phạm vi dữ liệu.
 BAD_WORDS = ["map", "diagram", "leaf", "leaves", "bark", "trunk", "detail", "flower", "blossom", "fruit", "seed",
              "cone", "close", "macro", "stump", "plantation", "panorama", "forest", "avenue", "alley", "allee",
              "bonsai", "herbarium", "illustration", "drawing", "painting", "sketch", "nursery", "sapling",
              "seedling", "root", "timber", "log ", "interior", "aerial", "drone", "palm", "plaque", "sign",
              "sculpture", "statue", "graffiti", "engraving", "poster", "stamp", "coin", "book"]
+# Từ khóa trong danh mục dùng để loại tranh vẽ, bản đồ và ảnh chi tiết.
 BAD_CATS = ["in art", "drawing", "painting", "diagram", "aerial", "palm", "art of", "illustration", "plaque",
             "sculpture", "postcard", "stamps", "engraving", "bark", "leaves", "trunk", "detail", "flowers", "fruit",
             "cones", "book", "postage", "photomontage", "collage"]
 
-MAX_FILES = 1000          # so anh tho toi da tai ve (sau loc / khu trung lap con >= 500)
+MAX_FILES = 1000          # Số ảnh thô tải về tối đa.
 
 
 def source_priority(cats: list[str]) -> int:
-    """0 = category cay don le theo loai; 1 = anh chat luong cay don le; 2 = cay don le (chung / theo nuoc);
-    3 = cay noi tieng theo loai; 4 = anh chat luong theo loai (kem thuan hon)."""
+    """Trả về mức ưu tiên từ 0 đến 4, lần lượt là cây đơn lẻ theo loài, ảnh chất lượng về cây đơn lẻ, cây đơn lẻ chung hoặc theo quốc gia, cây có tên theo loài và ảnh chất lượng theo loài."""
     joined = " | ".join(cats)
     if "Category:Solitary " in joined and "Solitary trees" not in joined.replace("Solitary trees by", ""):
         return 0
@@ -77,13 +81,16 @@ def source_priority(cats: list[str]) -> int:
     return 4
 
 
+# Cạnh ngắn tối thiểu để ảnh còn đủ chi tiết khi chuẩn hóa.
 MIN_SIDE = 640
-ASPECT_RANGE = (0.65, 1.6)  # rong/cao cua anh goc
+# Giới hạn tỷ lệ rộng/cao để giảm phần cây bị mất khi cắt vuông.
+ASPECT_RANGE = (0.65, 1.6)  # Tỷ lệ chiều rộng trên chiều cao của ảnh gốc.
 
 
+# Gọi MediaWiki API và thử lại tối đa bốn lần khi yêu cầu thất bại.
 def _api(params: dict) -> dict:
     params = dict(params, format="json")
-    data = urllib.parse.urlencode(params).encode()  # POST: tranh loi 414 khi titles qua dai
+    data = urllib.parse.urlencode(params).encode()  # Gửi POST để tránh lỗi 414 khi danh sách tiêu đề dài.
     for attempt in range(4):
         try:
             req = urllib.request.Request(API, data=data, headers={"User-Agent": config.USER_AGENT})
@@ -96,6 +103,8 @@ def _api(params: dict) -> dict:
     return {}
 
 
+# Dùng cmtype="file" để lấy ảnh hoặc "subcat" để lấy danh mục con.
+# Theo mã tiếp tục cmcontinue để lấy đủ các trang kết quả.
 def list_members(cat: str, cmtype: str) -> list[str]:
     out, cont = [], {}
     while True:
@@ -109,10 +118,11 @@ def list_members(cat: str, cmtype: str) -> list[str]:
 
 
 def crawl(seed_categories=SEED_CATEGORIES) -> dict[str, list[str]]:
-    """Tra ve {file_title: [category, ...]} cho moi file tim duoc."""
+    """Trả về ánh xạ từ tiêu đề tệp tới các danh mục đã duyệt chứa tệp đó."""
     files: dict[str, list[str]] = {}
     seen_cats: set[str] = set()
 
+    # Duyệt đệ quy, đánh dấu danh mục đã thấy và bỏ các nhánh chứa từ khóa loại trừ.
     def visit(cat: str, depth: int):
         if cat in seen_cats:
             return
@@ -133,7 +143,7 @@ def crawl(seed_categories=SEED_CATEGORIES) -> dict[str, list[str]]:
 
 
 def fetch_info(titles: list[str]) -> dict[str, dict]:
-    """Lay imageinfo + categories cho danh sach file (theo lo 50)."""
+    """Lấy imageinfo và danh mục theo từng lô 50 tiêu đề."""
     info: dict[str, dict] = {}
     for i in range(0, len(titles), 50):
         batch = titles[i:i + 50]
@@ -157,16 +167,21 @@ def fetch_info(titles: list[str]) -> dict[str, dict]:
     return info
 
 
+# Suy ra chi cây bằng tên xuất hiện nhiều nhất trong tiêu đề và danh mục.
+# Trả thêm nhóm hình thái gồm lá kim, lá rộng, cọ hoặc chưa rõ.
 def detect_genus(title: str, cats: list[str]) -> tuple[str, str]:
     text = " ".join(cats) + " " + title
     m = GENUS_RE.findall(text)
     if not m:
         return "", "unknown"
-    genus = max(set(m), key=m.count)  # genus xuat hien nhieu nhat
+    genus = max(set(m), key=m.count)  # Chọn tên chi có số lần xuất hiện cao nhất.
     group = "conifer" if genus in CONIFER else "palm" if genus in PALM else "broadleaf"
     return genus, group
 
 
+# Lọc một ảnh và trả về quyết định giữ hoặc loại cùng lý do.
+# Lần lượt xét siêu dữ liệu, định dạng, kích thước, tỷ lệ khung, từ khóa và nhóm cọ.
+# Ghi số lượng ảnh bị loại theo lý do vào results/collect_stats.json.
 def accept(title: str, rec: dict) -> tuple[bool, str]:
     ii = rec.get("imageinfo")
     if not ii:
@@ -190,10 +205,12 @@ def accept(title: str, rec: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
+# Bỏ thẻ HTML còn lẫn trong trường tác giả.
 def _strip_html(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s or "").strip()
 
 
+# Tải vào dest, bỏ qua tệp đã có trên 10 KB và thử tối đa ba lần.
 def download(url: str, dest: Path) -> bool:
     if dest.exists() and dest.stat().st_size > 10_000:
         return True
@@ -208,6 +225,8 @@ def download(url: str, dest: Path) -> bool:
     return False
 
 
+# Dùng lại hai lớp bộ nhớ đệm để giảm số lượt gọi API.
+# commons_crawl.json lưu kết quả duyệt và commons_info.json lưu siêu dữ liệu từng tệp.
 def run(max_files: int | None = None, workers: int = 6) -> Path:
     config.RAW_DIR.mkdir(parents=True, exist_ok=True)
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -228,6 +247,7 @@ def run(max_files: int | None = None, workers: int = 6) -> Path:
             info[t]["categories"] = sorted(set(info[t]["categories"] + cats))
         cache.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
 
+    # Lọc từng ảnh và đếm số lượt bị loại theo lý do.
     rejected: dict[str, int] = {}
     accepted = []
     for title, rec in sorted(info.items()):
@@ -237,7 +257,7 @@ def run(max_files: int | None = None, workers: int = 6) -> Path:
             continue
         accepted.append((title, rec))
     print(f"[filter] chap nhan {len(accepted)} / {len(info)}; loai: {rejected}", flush=True)
-    # Uu tien nguon "thuan" (cay don le) truoc, category tong quat sau; gioi han so luong tai ve
+    # Ưu tiên ảnh cây đơn lẻ, sau đó áp giới hạn số ảnh tải.
     accepted.sort(key=lambda tr: (source_priority(tr[1].get("categories", [])), tr[0]))
     max_files = max_files or MAX_FILES
     accepted = accepted[:max_files]
@@ -248,6 +268,7 @@ def run(max_files: int | None = None, workers: int = 6) -> Path:
     print(f"[filter] giu {len(accepted)} anh; theo muc uu tien nguon: {dict(sorted(prio.items()))}", flush=True)
 
     rows = []
+    # Tải đồng thời, đặt tên tệp thô theo thứ tự 00001.jpg, 00002.jpg và tiếp tục.
     with ThreadPoolExecutor(workers) as ex:
         futs = {}
         for idx, (title, rec) in enumerate(accepted, start=1):
@@ -275,6 +296,7 @@ def run(max_files: int | None = None, workers: int = 6) -> Path:
                 "genus": genus, "group": group,
                 "categories": "|".join(rec.get("categories", [])),
             })
+    # Ghi một dòng nguồn gốc cho mỗi ảnh thô vào raw_manifest.csv.
     rows.sort(key=lambda r: r["raw_id"])
     with open(config.RAW_MANIFEST, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

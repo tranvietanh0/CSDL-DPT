@@ -1,8 +1,8 @@
-"""Danh muc tai lieu tham khao cua Bao cao 1 (build_report1.py, build_docs.py).
+"""Khai báo nguồn tham khảo của Báo cáo 1 theo thứ tự đánh số.
 
-REFERENCES: [(khoa, noi dung)] theo dung thu tu danh so [1], [2], ... trong bao cao.
-REF[khoa] -> so thu tu (chuoi), dung khi trich dan trong van ban: f"... [{REF['swain']}]".
+REFERENCES chứa các cặp khóa và mô tả. REF ánh xạ mỗi khóa tới số thứ tự khi trích dẫn.
 """
+# Giữ thứ tự nguồn thống nhất giữa danh mục tài liệu và trích dẫn trong báo cáo.
 from __future__ import annotations
 
 REFERENCES: list[tuple[str, str]] = [

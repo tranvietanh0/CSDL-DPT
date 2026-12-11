@@ -1,16 +1,8 @@
-"""Tach vung cay (foreground) khoi nen (sky / dat) - buoc phan doan truoc khi trich rut dac trung.
+"""Tách vùng cây khỏi nền trước khi trích đặc trưng.
 
-Y tuong (slide bai 11, tr.17): tach rieng "vat the" va "hinh nen" de xay dung bieu do mau rieng
-va trich rut dac trung hinh dang cua vat the.
-
-Thuat toan:
-  1. Phan doan ngu nghia bang SegFormer-b0 (ADE20K, lop "tree") - module segformer.py. Mo hinh hoc san biet
-     "cay" la gi nen tach duoc ca tan la cung mau voi co nen, cay trui la, anh den trang, tan cham mep anh.
-  2. Du phong khi khong co model (hoac model khong thay cay): GrabCut khoi tao bang hinh chu nhat trung tam.
-  3. (Chi voi GrabCut) loai bo bau troi (pixel sang, bao hoa thap, hoac xanh lam) khoi foreground.
-  4. Loc hinh thai (dong / mo), giu thanh phan lien thong lon va gan tam anh nhat (bo cac cay o hau canh),
-     lap lo trong (khe troi giua cac canh) -> mat na "hinh bao" cua cay.
-  5. Mat na chu nhat mac dinh chi la phuong an cuoi; ten phuong an duoc tra ve de thong ke.
+Ưu tiên SegFormer-b0, sau đó thử GrabCut nếu vùng cây quá nhỏ hoặc mô hình không khả dụng.
+Lọc hình thái, chọn thành phần liên thông lớn gần tâm và lấp lỗ để tạo mặt nạ hình bao.
+Dùng mặt nạ chữ nhật làm phương án cuối. Trả về tên phương án để thống kê.
 """
 from __future__ import annotations
 
@@ -20,17 +12,21 @@ from scipy import ndimage
 
 from . import segformer
 
-WORK_SIZE = 256          # kich thuoc lam viec cua GrabCut (tang toc)
+# Tham số phân đoạn và phương án dự phòng GrabCut.
+WORK_SIZE = 256          # Thu nhỏ ảnh trước khi chạy GrabCut để giảm chi phí xử lý.
 GRABCUT_ITERS = 5
-MIN_COVERAGE = 0.02      # mask nho hon -> phuong an tiep theo
+MIN_COVERAGE = 0.02      # Vùng cây dưới tỷ lệ này sẽ kích hoạt phương án tiếp theo.
 
 
+# Mặt nạ dự phòng giữ vùng chữ nhật ở giữa ảnh.
 def _default_mask(h: int, w: int) -> np.ndarray:
     m = np.zeros((h, w), bool)
     m[int(h * 0.08):int(h * 0.92), int(w * 0.2):int(w * 0.8)] = True
     return m
 
 
+# Đoán vùng trời sáng ít bão hòa hoặc xanh lam dựa trên HSV.
+# Giá trị sắc độ theo thang của OpenCV. Dùng điều kiện này để bỏ điểm ảnh trời khỏi vùng cây.
 def _sky(small: np.ndarray) -> np.ndarray:
     hsv = cv2.cvtColor(small, cv2.COLOR_RGB2HSV)
     hh, ss, vv = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -39,6 +35,8 @@ def _sky(small: np.ndarray) -> np.ndarray:
     return sky_white | sky_blue
 
 
+# Khởi tạo GrabCut bằng hình chữ nhật, ước lượng mô hình màu và cắt đồ thị qua các vòng lặp.
+# Gộp các điểm được nhận là cây chắc chắn hoặc có khả năng là cây.
 def _grabcut(bgr: np.ndarray, mask: np.ndarray, rect, mode: int) -> np.ndarray:
     bgd = np.zeros((1, 65), np.float64)
     fgd = np.zeros((1, 65), np.float64)
@@ -49,6 +47,11 @@ def _grabcut(bgr: np.ndarray, mask: np.ndarray, rect, mode: int) -> np.ndarray:
     return np.isin(mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
 
 
+# Làm sạch mặt nạ thô để giữ vùng cây chính.
+# Bỏ vùng trời, dùng phép đóng để nối các mảnh và phép mở để bỏ nhiễu nhỏ.
+# Chấm điểm mỗi thành phần theo diện tích và khoảng cách tới tâm ảnh.
+# Ưu tiên vùng vừa lớn vừa gần tâm để giảm ảnh hưởng của cây hậu cảnh.
+# Lấp lỗ bên trong thành phần đã chọn để có mặt nạ hình bao.
 def _clean(fg: np.ndarray, sky: np.ndarray) -> np.ndarray:
     fg = fg.copy()
     fg[sky] = 0
@@ -72,7 +75,11 @@ def _clean(fg: np.ndarray, sky: np.ndarray) -> np.ndarray:
 
 
 def foreground_mask(rgb: np.ndarray, return_method: bool = False):
-    """rgb: uint8 HxWx3  ->  mask bool HxW (True = cay); return_method=True -> (mask, ten phuong an)."""
+    # Thử SegFormer, GrabCut rồi mặt nạ chữ nhật nếu cần.
+    # Làm sạch ở kích thước làm việc trước khi đưa mặt nạ về kích thước đầu vào.
+    """Trả về mặt nạ bool có cùng chiều cao và chiều rộng với ảnh.
+    Nếu return_method được bật, trả thêm tên phương án phân đoạn.
+    """
     h, w = rgb.shape[:2]
     scale = WORK_SIZE / max(h, w)
     small = cv2.resize(rgb, (max(8, int(w * scale)), max(8, int(h * scale))), interpolation=cv2.INTER_AREA)
@@ -84,7 +91,8 @@ def foreground_mask(rgb: np.ndarray, return_method: bool = False):
     fg, method = None, ""
     if segformer.is_available():
         tree = cv2.resize(segformer.tree_mask(rgb).astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST)
-        fg, method = _clean(tree, np.zeros_like(sky)), "segformer"   # model da tach troi, khong loc mau
+        fg, method = _clean(tree, np.zeros_like(sky)), "segformer"   # Kết quả SegFormer đã phân lớp vùng trời.
+    # Thử GrabCut nếu SegFormer không khả dụng hoặc mặt nạ quá nhỏ.
     if fg is None or fg.mean() < MIN_COVERAGE:
         fg = _clean(_grabcut(bgr, np.zeros((sh, sw), np.uint8), rect, cv2.GC_INIT_WITH_RECT), sky)
         method = "grabcut"
@@ -95,31 +103,36 @@ def foreground_mask(rgb: np.ndarray, return_method: bool = False):
     return (mask, method) if return_method else mask
 
 
-CUTOUT_MARGIN = 9        # px: vien tan la min chi duoc giu trong vung lan can nay cua mat na hinh bao
-FEATHER_SIGMA = 1.0      # px: lam mem vien khi ghep cay len nen trang
-BACKGROUND = 255         # mau nen sau khi tach (trang)
+# Tham số ghép vùng cây lên nền trắng.
+CUTOUT_MARGIN = 9        # Giới hạn vùng điểm ảnh cây được giữ quanh mặt nạ hình bao, tính bằng pixel.
+FEATHER_SIGMA = 1.0      # Độ lệch chuẩn Gaussian tính bằng pixel để làm mềm viền.
+BACKGROUND = 255         # Mức màu trắng dùng làm nền.
 
 
 def remove_background(rgb: np.ndarray):
-    """Tach nen: rgb uint8 HxWx3 -> (anh chi con cay tren nen trang, mat na hinh bao, mat na pixel cay, phuong an).
+    """Trả về ảnh nền trắng, mặt nạ hình bao, mặt nạ điểm ảnh cây và phương án phân đoạn.
 
-    Mat na hinh bao (da lap lo) dung cho dac trung hinh dang; anh cat (cutout) dung mat na min hon:
-    pixel "tree" cua SegFormer o do phan giai day du, gioi han trong lan can cua hinh bao, tru pixel mau troi
-    -> loai ca cac khe troi giua canh la va cac cay khac o hau canh.
+    Hình dạng dùng mặt nạ đã lấp lỗ. Ảnh ghép giữ chi tiết từ mặt nạ điểm ảnh và bỏ các khe trời giữa cành.
     """
+    # Dùng mặt nạ hình bao đã lấp lỗ cho đặc trưng hình dạng.
+    # Dùng mặt nạ chi tiết để giữ khe nền giữa cành khi ghép ảnh.
     mask, method = foreground_mask(rgb, return_method=True)
     cut = mask
     if method == "segformer":
+        # Giữ điểm ảnh cây trong vùng giãn quanh hình bao và loại điểm ảnh nghi là trời.
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * CUTOUT_MARGIN + 1,) * 2)
         near = cv2.dilate(mask.astype(np.uint8), k).astype(bool)
-        cut = segformer.tree_mask(rgb, full_res=True) & near & ~_sky(rgb)   # bo troi lot giua cac canh tru
+        cut = segformer.tree_mask(rgb, full_res=True) & near & ~_sky(rgb)   # Bỏ các điểm ảnh trời còn lọt giữa cành.
+    # Làm mượt alpha bằng lọc Gaussian rồi ghép cây lên nền trắng.
     alpha = cv2.GaussianBlur(cut.astype(np.float32), (0, 0), FEATHER_SIGMA)[..., None]
     clean = rgb.astype(np.float32) * alpha + BACKGROUND * (1 - alpha)
     return clean.round().astype(np.uint8), mask, cut, method
 
 
+# Tìm khung bao dùng khi tính lưới màu, lưới hình dạng và biên dạng bề rộng.
+# Các lưới đo vị trí tương đối theo khung bao cây.
 def mask_bbox(mask: np.ndarray) -> tuple[int, int, int, int]:
-    """(top, left, bottom, right) - bottom/right exclusive."""
+    """Trả về biên trên, trái, dưới, phải. Hai biên cuối không thuộc lát cắt."""
     ys, xs = np.where(mask)
     if len(ys) == 0:
         h, w = mask.shape
@@ -127,6 +140,7 @@ def mask_bbox(mask: np.ndarray) -> tuple[int, int, int, int]:
     return int(ys.min()), int(xs.min()), int(ys.max()) + 1, int(xs.max()) + 1
 
 
+# Phủ màu bán trong suốt lên vùng mặt nạ để minh họa.
 def overlay(rgb: np.ndarray, mask: np.ndarray, color=(255, 40, 40), alpha=0.45) -> np.ndarray:
     out = rgb.astype(np.float32).copy()
     out[mask] = out[mask] * (1 - alpha) + np.array(color, np.float32) * alpha
