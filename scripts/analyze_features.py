@@ -51,7 +51,7 @@ def plot_triplet(conn, rep: dict, out: Path) -> Path:
     imgs = db.get_images(conn, ex["image_ids"])
     fig, axes = plt.subplots(1, 3, figsize=(11, 4))
     for ax, iid, gn, tag in zip(axes, ex["image_ids"], ex["genera"], "ABC"):
-        ax.imshow(Image.open(imgs[iid]["path"]))
+        ax.imshow(Image.open(config.NOBG_DIR / imgs[iid]["filename"]))   # cot path co the la duong dan may khac
         ax.set_title(f"Ảnh {tag}: {imgs[iid]['filename']} ({gn})", fontsize=10)
         ax.axis("off")
     fig.tight_layout()

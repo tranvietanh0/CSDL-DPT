@@ -11,6 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
+from matplotlib.ticker import ScalarFormatter  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from . import config, db  # noqa: E402
@@ -19,6 +20,22 @@ from .segment import overlay, remove_background  # noqa: E402
 
 plt.rcParams["font.family"] = "DejaVu Sans"
 plt.rcParams["font.size"] = 9
+GROUP_VI = {"broadleaf": "lá rộng", "conifer": "lá kim", "unknown": "chưa rõ"}
+SET_TITLE_VI = {"color": "Màu sắc", "shape": "Hình dạng", "texture": "Kết cấu / bố cục", "deep": "Embedding sâu"}
+
+
+class _CommaFormatter(ScalarFormatter):
+    """Nhan truc so theo cach viet Viet Nam: dau phay thap phan."""
+
+    def __call__(self, x, pos=None):
+        return super().__call__(x, pos).replace(".", ",")
+
+
+def _vi_decimal(fig):
+    for ax in fig.axes:
+        for axis in (ax.xaxis, ax.yaxis):
+            if type(axis.get_major_formatter()) is ScalarFormatter:
+                axis.set_major_formatter(_CommaFormatter())
 
 SET_VI = {"color": "màu sắc", "shape": "hình dạng", "texture": "kết cấu", "deep": "embedding"}
 BACKEND_VI = {"linear": "quét tuyến tính", "kdtree": "cây k-d", "rtree": "cây R", "quadtree": "cây tứ phân",
@@ -39,6 +56,7 @@ def _vn(x: float, nd: int) -> str:
 def _save(fig, out):
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    _vi_decimal(fig)
     fig.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -47,11 +65,17 @@ def _save(fig, out):
 # ---------------------------------------------------------------------------------------
 # 1. Bo du lieu
 # ---------------------------------------------------------------------------------------
-def plot_dataset_samples(out, n: int = 24, seed: int = 1):
-    rows = [r for r in csv.DictReader(open(config.MANIFEST, encoding="utf-8"))
-            if (config.NOBG_DIR / r["filename"]).exists()]   # chi anh qua cong kiem soat (co trong CSDL)
-    rng = np.random.default_rng(seed)
-    pick = rng.choice(len(rows), size=min(n, len(rows)), replace=False)
+def plot_dataset_samples(out, n: int = 24, seed: int = 1, filenames: list[str] | None = None):
+    """Bang anh mau; filenames = danh sach anh chon san (vd. quality.REPORT_EXAMPLES), neu khong thi chon ngau nhien."""
+    conn = db.connect()
+    in_db = {i["filename"] for i in db.list_images(conn)}    # chi anh qua cong kiem soat (co trong CSDL);
+    conn.close()                                             # images_nobg chua ca anh da bi loai
+    rows = [r for r in csv.DictReader(open(config.MANIFEST, encoding="utf-8")) if r["filename"] in in_db]
+    if filenames:
+        pos = {r["filename"]: i for i, r in enumerate(rows)}
+        pick = [pos[f] for f in filenames if f in pos][:n]
+    else:
+        pick = np.random.default_rng(seed).choice(len(rows), size=min(n, len(rows)), replace=False)
     cols = 6
     r = int(np.ceil(len(pick) / cols))
     fig, axes = plt.subplots(r, cols, figsize=(cols * 2.2, r * 2.4))
@@ -62,7 +86,8 @@ def plot_dataset_samples(out, n: int = 24, seed: int = 1):
         ax.axis("off")
     for ax in axes.flat[len(pick):]:
         ax.axis("off")
-    fig.suptitle(f"Mẫu ảnh trong CSDL ({config.IMAGE_SIZE}×{config.IMAGE_SIZE}, đã tách nền, cây nằm giữa ảnh)")
+    fig.suptitle(f"Ảnh tiêu biểu trong CSDL ({config.IMAGE_SIZE}×{config.IMAGE_SIZE}, đã tách nền)" if filenames
+                 else f"Mẫu ảnh trong CSDL ({config.IMAGE_SIZE}×{config.IMAGE_SIZE}, đã tách nền)")
     return _save(fig, out)
 
 
@@ -89,8 +114,8 @@ def plot_dataset_stats(conn, out):
     axes[1, 0].set_title("Tỉ lệ diện tích vùng cây / ảnh")
     axes[1, 1].hist(np.clip(aspect, 0, 3), bins=30, color="#b04a9a")
     axes[1, 1].set_title("Tỉ lệ cao/rộng của hình chữ nhật cơ bản")
-    cnt = {g: groups.count(g) for g in sorted(set(groups))}
-    axes[1, 2].bar(list(cnt), list(cnt.values()), color=["#4c9a2a", "#1f5f3f", "#999"][:len(cnt)])
+    cnt = {g: groups.count(g) for g in ("broadleaf", "conifer", "unknown") if g in groups}
+    axes[1, 2].bar([GROUP_VI[g] for g in cnt], list(cnt.values()), color=["#4c9a2a", "#1f5f3f", "#999"][:len(cnt)])
     axes[1, 2].set_title("Số ảnh theo nhóm hình thái")
     for ax in axes.flat:
         ax.grid(alpha=0.3)
@@ -391,35 +416,40 @@ def plot_clusters(conn, out):
     axes[0].legend(*sc.legend_elements(), title="cụm", fontsize=7, loc="best")
     for g, c in (("broadleaf", "#4c9a2a"), ("conifer", "#1f5f3f"), ("unknown", "#bbb")):
         m = groups == g
-        axes[1].scatter(Z[m, 0], Z[m, 1], s=12, c=c, label=f"{g} ({m.sum()})")
+        axes[1].scatter(Z[m, 0], Z[m, 1], s=12, c=c, label=f"{GROUP_VI[g]} ({m.sum()})")
     axes[1].set_title("Cùng không gian, tô màu theo nhóm hình thái")
     axes[1].legend(fontsize=8)
     for ax in axes:
-        ax.set_xlabel("PC1")
-        ax.set_ylabel("PC2")
+        ax.set_xlabel("thành phần chính thứ nhất")
+        ax.set_ylabel("thành phần chính thứ hai")
         ax.grid(alpha=0.3)
     fig.tight_layout()
     return _save(fig, out)
 
 
 def plot_feature_dims(conn, out):
+    """Moi bo dac trung mot o: moi khoi la mot thanh ngang (do dai = so chieu), ten khoi o truc, so chieu o dau thanh."""
     fs = db.list_feature_sets(conn)
-    fig, ax = plt.subplots(figsize=(9, 3.6))
-    colors = {"color": "#4c9a2a", "shape": "#b04a9a", "texture": "#e0a800", "deep": "#2a7fbf"}
-    y = 0
-    for s in fs:
-        left = 0
-        for name, d in s["layout"]:
-            ax.barh(y, d, left=left, color=colors.get(s["set_name"], "#999"), edgecolor="white")
-            if d >= 20:
-                ax.text(left + d / 2, y, f"{name} ({d})", ha="center", va="center", fontsize=7, color="white")
-            left += d
-        ax.text(left + 5, y, f"{s['set_name']}: {s['dim']} chiều, {s['metric']}", va="center", fontsize=8)
-        y += 1
-    ax.set_yticks([])
-    ax.set_xscale("symlog")
-    ax.set_xlabel("số chiều (thang symlog)")
-    ax.set_title("Cấu trúc các bộ đặc trưng lưu trong CSDL")
+    colors = {"color": "#4c9a2a", "shape": "#b04a9a", "texture": "#b8860b", "deep": "#2a7fbf"}
+    metric_vi = {"l1": "L1", "l2": "L2 (z-score)", "cosine": "cosine"}
+    heights = [max(len(s["layout"]), 1) + 1.2 for s in fs]
+    fig, axes = plt.subplots(len(fs), 1, figsize=(8.5, 0.42 * sum(heights) + 0.6),
+                             gridspec_kw={"height_ratios": heights})
+    for ax, s in zip(np.atleast_1d(axes), fs):
+        names = [n for n, _ in s["layout"]][::-1]
+        dims = [d for _, d in s["layout"]][::-1]
+        ax.barh(range(len(dims)), dims, height=0.55, color=colors.get(s["set_name"], "#999"))
+        for k, d in enumerate(dims):
+            ax.text(d + max(dims) * 0.01, k, str(d), va="center", fontsize=8, color="#222")
+        ax.set_yticks(range(len(names)), names, fontsize=8.5)
+        ax.set_xlim(0, max(dims) * 1.12)
+        ax.set_title(f"{SET_TITLE_VI.get(s['set_name'], s['set_name'])}: {s['dim']} chiều, độ đo "
+                     f"{metric_vi.get(s['metric'], s['metric'])}", fontsize=9.5, loc="left")
+        ax.tick_params(axis="x", labelsize=7.5)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x", alpha=0.25)
+    np.atleast_1d(axes)[-1].set_xlabel("số chiều của khối")
+    fig.suptitle("Cấu trúc các khối trong từng bộ đặc trưng lưu trong CSDL", fontsize=11)
     fig.tight_layout()
     return _save(fig, out)
 

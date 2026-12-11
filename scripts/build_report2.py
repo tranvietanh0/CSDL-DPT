@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_report1 as r1  # noqa: E402
 from build_docs import GROUP, cover, load_context  # noqa: E402
-from report2_fmt import f3, pct, vn  # noqa: E402
+from report2_fmt import f3, vn  # noqa: E402
 from docx_helpers import Report  # noqa: E402
 from report2_content3 import sec_content3  # noqa: E402
 from report2_content4 import query_seconds, sec_content4  # noqa: E402
@@ -117,7 +117,7 @@ def sec_references(r: Report):
 
 
 def build(ctx: dict, toc_entries=None, pages=None):
-    r = Report()
+    r = Report(layout="report2")  # dan trang giong ban da nop (33 trang)
     r.page_numbers()
     cover(r, ctx, title="BÁO CÁO", note="Báo cáo lần 2 – Nội dung 3 và 4")
     r1.sec_assignment(r, TASKS)

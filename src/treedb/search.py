@@ -167,7 +167,7 @@ class Searcher:
             iid = int(self.space.ids[rows[o]])
             D = float(dist["combined"][o])
             results.append({
-                "rank": rank, "image_id": iid, "filename": meta[iid]["filename"], "path": meta[iid]["path"],
+                "rank": rank, "image_id": iid, "filename": meta[iid]["filename"], "path": str(db.image_file(meta[iid])),
                 "genus": meta[iid].get("genus") or "", "group": meta[iid].get("group_label") or "",
                 "distance": D, "similarity": float(similarity_from_distance(D)),
                 "per_set": {s: {"raw": float(dist["raw"][s][o]), "norm": float(dist["norm"][s][o]),
