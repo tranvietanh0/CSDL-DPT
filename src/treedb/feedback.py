@@ -1,27 +1,23 @@
-"""Phan hoi lien quan (relevance feedback) - "qua trinh truy van can co phan hoi" (slide bai 11, tr.7).
+"""Điều chỉnh vector truy vấn theo phản hồi liên quan bằng Rocchio.
 
-Nguoi dung danh dau mot so anh ket qua la LIEN QUAN / KHONG LIEN QUAN; vector truy van cua tung bo dac
-trung duoc dich chuyen theo cong thuc Rocchio:
-
-    q' = (alpha * q + beta * trung_binh(anh lien quan) - gamma * trung_binh(anh khong lien quan)) / (alpha + beta - gamma)
-
-roi truy van lai. Bieu do tan suat (bo do bang L1) duoc cat am ve 0 va chuan hoa lai tung khoi de van la
-phan bo hop le.
+Kéo vector về trung bình các ảnh được đánh dấu liên quan và đẩy ra xa các ảnh không liên quan.
+Cắt các ô biểu đồ âm về 0 và chuẩn hóa lại các khối được chỉ định trước khi xếp hạng lại.
 """
 from __future__ import annotations
 
 import numpy as np
 
+# Hệ số lần lượt dùng cho truy vấn gốc, nhóm liên quan và nhóm không liên quan.
 ALPHA, BETA, GAMMA = 1.0, 0.75, 0.25
 
 
 def rocchio(q: np.ndarray, relevant: np.ndarray | None, nonrelevant: np.ndarray | None,
             alpha: float = ALPHA, beta: float = BETA, gamma: float = GAMMA) -> np.ndarray:
-    """q (d,), relevant / nonrelevant (n, d) hoac None -> vector truy van moi (d,).
+    """Tạo vector truy vấn mới từ q và các ma trận ảnh phản hồi có sẵn.
 
-    Chia cho tong he so (alpha + beta - gamma) de q' giu cung thang do voi vector trong CSDL: neu khong,
-    q' bi phong to ~1.75 lan va khoang cach L2 (bo hinh dang / ket cau) tang vot du huong da dung.
+    Chia cho tổng hệ số thực sự tham gia để giữ thang đo của vector khi dùng các khoảng cách như L2.
     """
+    # Chỉ thêm hoặc trừ hệ số của nhóm có ảnh.
     out, total = alpha * q.astype(np.float64), alpha
     if relevant is not None and len(relevant):
         out += beta * relevant.mean(axis=0)
@@ -33,7 +29,7 @@ def rocchio(q: np.ndarray, relevant: np.ndarray | None, nonrelevant: np.ndarray 
 
 
 def renormalize_histograms(v: np.ndarray, layout: list[tuple[str, int]], hist_blocks: set[str]) -> np.ndarray:
-    """Cat am va chuan hoa L1 lai cac khoi bieu do (giu nguyen cac khoi khac)."""
+    """Cắt giá trị âm rồi chuẩn hóa L1 cho các khối biểu đồ được chỉ định."""
     v = v.copy()
     i = 0
     for name, d in layout:
@@ -47,7 +43,8 @@ def renormalize_histograms(v: np.ndarray, layout: list[tuple[str, int]], hist_bl
 
 def apply_feedback(space, feats: dict[str, np.ndarray], relevant_ids: list[int], nonrelevant_ids: list[int],
                    hist_blocks: set[str]) -> dict[str, np.ndarray]:
-    """Tra ve dac trung truy van moi cho moi bo, dung vector da luu trong CSDL cua cac anh duoc danh dau."""
+    """Dùng vector của những ảnh được đánh dấu để cập nhật từng bộ đặc trưng của truy vấn."""
+    # Đổi mã ảnh thành vị trí trong ma trận trước khi lấy các nhóm liên quan và không liên quan.
     rel = [space.pos[int(i)] for i in relevant_ids if int(i) in space.pos]
     non = [space.pos[int(i)] for i in nonrelevant_ids if int(i) in space.pos]
     out = {}

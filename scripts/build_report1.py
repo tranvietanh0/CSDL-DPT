@@ -1,10 +1,11 @@
-"""Sinh Bao cao 1 (10%, han nop 22/10/2026): chi gom noi dung 1 va 2 cua de bai nhom 27.
+"""Sinh Báo cáo 1 cho nội dung 1 và 2 của đề bài nhóm 27.
 
-    python scripts/build_report1.py   -> docs/BaoCao1_Nhom27_NoiDung1-2.docx (+ .pdf neu co LibreOffice)
-
-Dung lai cac muc cua bao cao tong (build_docs.py) va cac muc dinh luong (report_analysis_sections.py);
-moi so lieu doc tu data/, db/ va results/ (chay scripts/analyze_features.py truoc).
+Chạy scripts/analyze_features.py và scripts/analyze_dataset.py để chuẩn bị số liệu và hình minh họa.
+Chạy python scripts/build_report1.py để tạo bản Word và PDF trong docs/.
+Báo cáo tái sử dụng các mục của build_docs.py và report_analysis_sections.py.
 """
+# Tạo Báo cáo 1 về bộ dữ liệu và các bộ đặc trưng.
+# Ghép các phần dùng chung, bổ sung bìa PTIT và điền số trang mục lục từ bản PDF.
 from __future__ import annotations
 
 import re
@@ -13,9 +14,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_docs import FIG, GROUP, SEG_CUTOUT_TEXT, SEG_FIG_CAPTION, cover, load_context, sec_dataset, sec_features, to_pdf  # noqa: E402
+from build_docs import (FIG, GROUP, SEG_CUTOUT_TEXT, SEG_FIG_CAPTION, cover, load_context, sec_dataset,  # noqa: E402
+                        sec_features, sec_references, to_pdf)
 from docx_helpers import Report  # noqa: E402
-from report_analysis_sections import SET_VI, sec_example, sec_info_value  # noqa: E402
+from report_analysis_sections import SET_VI, _f, sec_example, sec_info_value  # noqa: E402
+from report_refs import REF  # noqa: E402
 from treedb import config  # noqa: E402
 
 OUT_DOCX = config.ROOT / "docs" / "BaoCao1_Nhom27_NoiDung1-2.docx"
@@ -23,7 +26,7 @@ SEG_REF = "mục 3.6"
 TOC_LEVELS = 2
 
 DANG, TU, VANH = (m[0] for m in GROUP["members"])
-# (cong viec, sinh vien thuc hien, thoi han) - sua o day neu phan cong thuc te khac
+# Mỗi mục ghi công việc, người thực hiện và thời hạn.
 TASKS = [
     ("Nghiên cứu đề bài và slide bài 11 (truy vấn ảnh dựa trên nội dung), chốt tiêu chí bộ dữ liệu", VANH,
      "28/09/2026"),
@@ -45,11 +48,11 @@ CRITERIA = ["Thái độ tham gia", "Mức hoàn thành CV", "Kỹ năng giao ti
 SELF_SCORES = {name: [5] * len(CRITERIA) for name, _ in GROUP["members"]}
 
 
-def sec_assignment(r: Report):
+def sec_assignment(r: Report, tasks: list[tuple[str, str, str]] = TASKS):
     r.p("PHẦN PHÂN CÔNG NHIỆM VỤ VÀ ĐÁNH GIÁ", bold=True, align="center", size=14)
     r.p("PHÂN CÔNG NHIỆM VỤ NHÓM THỰC HIỆN", bold=True, size=13)
     r.table(["TT", "Công việc / Nhiệm vụ", "SV thực hiện", "Thời hạn hoàn thành"],
-            [[str(i), t, who, due] for i, (t, who, due) in enumerate(TASKS, 1)],
+            [[str(i), t, who, due] for i, (t, who, due) in enumerate(tasks, 1)],
             widths=[1.0, 8.4, 3.8, 2.8], size=11, align_center_cols={0, 3})
     r.p("THỰC HIỆN TỰ ĐÁNH GIÁ", bold=True, size=13)
     r.p("Thang điểm 1–5 (5 là tốt nhất).", italic=True, size=11.5)
@@ -60,7 +63,7 @@ def sec_assignment(r: Report):
 
 
 def toc(r: Report, entries: list[tuple[int, str]], pages: dict[str, int] | None):
-    """Muc luc kem so trang; pages = None o luot dau (so trang tinh tu PDF luot dau, xem build_with_toc)."""
+    """Dựng mục lục. Lượt đầu chưa có số trang, xem build_with_toc() để biết cách lấy từ PDF."""
     r.p("MỤC LỤC", bold=True, align="center", size=16)
     for level, text in entries:
         if level <= TOC_LEVELS:
@@ -113,30 +116,33 @@ def sec_segmentation(r: Report, ctx: dict):
     r.p("Theo lý thuyết truy vấn ảnh dựa trên màu sắc, biểu đồ màu toàn ảnh chịu “hiệu ứng che mặt”: các ô màu "
         "lớn của nền (trời, cỏ) lấn át màu của vật thể. Vì vậy mọi ảnh được tách nền trước khi lưu vào CSDL: chỉ giữ "
         "lại cây, phần còn lại thay bằng nền trắng, và mọi đặc trưng được tính trên ảnh đã tách nền. Mặt nạ được tạo bằng mô hình phân đoạn ngữ nghĩa SegFormer-b0 "
-        "huấn luyện sẵn trên ADE20K (lớp “tree”), sau đó lọc hình thái, giữ thành phần liên thông lớn và gần tâm "
-        "ảnh nhất, lấp lỗ để được hình bao của cây; GrabCut là phương án dự phòng."
+        f"[{REF['segformer']}] huấn luyện sẵn trên ADE20K [{REF['ade20k']}] (lớp “tree”), sau đó lọc hình thái, giữ thành phần liên thông lớn và gần tâm "
+        f"ảnh nhất, lấp lỗ để được hình bao của cây; GrabCut [{REF['grabcut']}] là phương án dự phòng."
         + (f" Trên {sum(seg.values())} ảnh trước cổng kiểm soát: SegFormer {seg.get('segformer', 0)}, GrabCut "
            f"{seg.get('grabcut', 0)}, không tìm thấy cây {seg.get('default_rect', 0)} (bị loại)." if seg else ""))
     r.p(SEG_CUTOUT_TEXT)
     r.p("Trong quá trình kiểm tra giá trị thông tin (mục 3.7), nhóm phát hiện phiên bản đầu dùng GrabCut làm bước "
         "chính khiến 135/639 ảnh (21%) có vector hình dạng trùng hệt nhau: GrabCut chỉ dựa vào màu nên không tách "
-        "được tán lá khỏi cỏ cùng màu hoặc khi tán chạm mép ảnh, và hệ thống rơi về mặt nạ chữ nhật mặc định. Việc "
-        "chuyển sang mô hình ngữ nghĩa loại bỏ hoàn toàn lỗi này và làm tăng độ chính xác của mọi bộ đặc trưng "
-        "thủ công.")
+        "được tán lá khỏi cỏ cùng màu hoặc khi tán chạm mép ảnh, và hệ thống rơi về mặt nạ chữ nhật mặc định. Sau "
+        "khi chuyển sang mô hình ngữ nghĩa, không còn ảnh nào trong CSDL dùng mặt nạ chữ nhật mặc định (các ảnh mô "
+        "hình không tìm thấy cây đã bị cổng kiểm soát loại), nên lỗi vector hình dạng trùng nhau không còn. Nhóm "
+        "chưa đo lại độ chính xác của từng bộ đặc trưng trước và sau khi đổi phương pháp phân đoạn, nên báo cáo "
+        "không khẳng định mức cải thiện cụ thể cho từng bộ.")
     r.figure(FIG / "03_segmentation.png", SEG_FIG_CAPTION, 16)
     r.p("Vì nền đã được thay bằng màu trắng đồng nhất, bộ màu chỉ đếm các điểm ảnh cây (hsv_fg, hsv_grid trên hộp bao "
         "của cây, hsv_cum, pwh và moment màu). Hai khối hsv_global và hsv_bg của phiên bản giữ nền được bỏ: nền trắng "
         "không mang thông tin, còn nếu đếm cả nền thì ô màu trắng sẽ chiếm phần lớn biểu đồ và gây đúng hiệu ứng che "
-        "mặt mà giáo trình cảnh báo. Bộ hình dạng dùng mặt nạ hình bao, bộ kết cấu dùng các điểm ảnh cây.")
-    r.p("Giáo trình (bài 11) xác định vật thể và hình nền bằng cách chia ảnh thành các khung chữ nhật dựa trên sự biến "
+        "mặt mà giáo trình cảnh báo. Bộ hình dạng dùng mặt nạ hình bao; bộ kết cấu lấy thống kê tại các điểm ảnh "
+        "cây, riêng GLCM và DCT có chứa nền trắng (mục 3.4).")
+    r.p(f"Giáo trình (bài 11) [{REF['slides']}] xác định vật thể và hình nền bằng cách chia ảnh thành các khung chữ nhật dựa trên sự biến "
         "thiên giá trị màu theo trục ngang hoặc trục dọc, rồi lập biểu đồ màu riêng cho vật thể và cho hình nền. Với "
         "ảnh cây chụp ngoài trời, tán lá và thảm cỏ thường cùng sắc xanh nên biến thiên màu không đủ để phân biệt; đây "
         "cũng là lý do GrabCut thất bại ở phiên bản đầu. Nhóm thay bước này bằng phân đoạn ngữ nghĩa ở mức điểm ảnh và "
         "đi xa hơn một bước: loại hẳn hình nền khỏi ảnh, để mọi đặc trưng chỉ mô tả chính cái cây.")
     r.p("Với bộ hình dạng, giáo trình yêu cầu chuẩn hoá thước đo và chuẩn hoá xoay vòng trước khi đặt lưới. Nhóm chuẩn "
         "hoá thước đo bằng cách co hình chữ nhật bao của mặt nạ về lưới 8×8, ô có hơn 15% diện tích là vật thể nhận "
-        "giá trị 1 (cùng ngưỡng với giáo trình). Bước chuẩn hoá xoay vòng được bỏ qua có chủ đích: mọi cây đều mọc "
-        "thẳng đứng và được chụp ngang, nên xoay hình theo trục chính sẽ xoá mất thông tin tán rộng ngang hay thon "
+        "giá trị 1 (cùng ngưỡng với giáo trình). Bước chuẩn hoá xoay vòng được bỏ qua có chủ đích: hầu hết cây mọc "
+        "gần thẳng đứng và được chụp ngang, nên xoay hình theo trục chính sẽ xoá mất thông tin tán rộng ngang hay thon "
         "cao, vốn là một trong những điểm khác biệt rõ nhất giữa các chi.")
     r.table(["Bước trong giáo trình (bài 11)", "Cách nhóm thực hiện", "Ghi chú"], [
         ["Biểu đồ màu riêng cho vật thể và hình nền (tránh hiệu ứng che mặt)", "Loại hẳn nền (thay bằng trắng); mọi "
@@ -161,11 +167,16 @@ def sec_conclusion(r: Report, ctx: dict):
     r.p(f"Nội dung 1: bộ dữ liệu {ctx['db']['images']} ảnh cây thân gỗ trưởng thành đơn lẻ, cùng kích thước "
         f"{config.IMAGE_SIZE}×{config.IMAGE_SIZE}, cây nằm giữa ảnh, chụp ngang, đã tách nền (cây trên nền trắng), có siêu dữ liệu nguồn/giấy phép và "
         "nhãn chi; điểm giống và khác giữa các cây được mô tả cả định tính lẫn định lượng theo chi và theo nhóm lá "
-        "rộng/lá kim.")
+        "rộng/lá kim. Bộ dữ liệu còn các hạn chế đã được đo và nêu rõ ở mục 2.6: một phần ảnh có tán chạm mép trên "
+        "do cắt giữa ảnh gốc dọc, kích thước cây trong khung chưa đồng đều, nhãn chi tự động chưa được kiểm tra bằng "
+        "tay và có nhiều loạt ảnh cùng tác giả.")
     r.p(f"Nội dung 2: bốn bộ đặc trưng gồm {sum(v['dim'] for v in fa['sets'].values())} chiều, mỗi khối được giải "
         f"thích ý nghĩa và đo giá trị thông tin (tỉ số Fisher, tỉ số tách, độ chính xác 1-NN). Mọi bộ đều vượt mức "
-        f"ngẫu nhiên ({fa['nn1_chance']:.3f}); bộ có 1-NN cao nhất là {SET_VI[best[0]].lower()} "
-        f"({best[1]['nn1_acc']:.3f}).")
+        f"ngẫu nhiên ({_f(fa['nn1_chance'])}); bộ có 1-NN cao nhất là {SET_VI[best[0]].lower()} "
+        f"({_f(best[1]['nn1_acc'])})"
+        + (f"; khi loại ảnh cùng tác giả, các giá trị 1-NN giảm còn {_f(min(v['nn1_acc_xauthor'] for v in fa['sets'].values()))}"
+           f"–{_f(max(v['nn1_acc_xauthor'] for v in fa['sets'].values()))} nhưng vẫn trên mức ngẫu nhiên."
+           if "nn1_acc_xauthor" in best[1] else "."))
     r.p("Kế hoạch Báo cáo 2 (nội dung 3 và 4): trình bày chi tiết thuật toán trích rút và lược đồ CSDL SQLite theo "
         "mô hình lai (siêu dữ liệu quan hệ + vector đặc trưng), chỉ mục k-d tree và K-means; hệ thống tìm 5 ảnh giống "
         "nhất với sơ đồ khối, kết quả trung gian và đánh giá P@5/mAP. Phần mã nguồn cho các nội dung này đã có trong "
@@ -188,15 +199,16 @@ def build(ctx: dict, toc_entries: list[tuple[int, str]] | None = None,
     sec_info_value(r, ctx["feature_analysis"], "3.7")
     sec_example(r, ctx["feature_analysis"], "3.8")
     sec_conclusion(r, ctx)
+    sec_references(r)
     return r.save(OUT_DOCX), r.headings
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()  # tieu de cap 1 hien chu hoa (all caps)
+    return re.sub(r"\s+", " ", text).strip().casefold()  # Tiêu đề cấp 1 hiển thị bằng chữ hoa.
 
 
 def find_pages(pdf: Path, entries: list[tuple[int, str]]) -> dict[str, int]:
-    """Trang (dem tu 1, trung so o chan trang) chua moi tieu de, tim lan luot sau trang muc luc."""
+    """Tìm trang chứa từng tiêu đề, đếm từ 1 và bắt đầu sau mục lục."""
     import pymupdf as fitz
 
     texts = [_norm(pg.get_text()) for pg in fitz.open(str(pdf))]
@@ -210,8 +222,12 @@ def find_pages(pdf: Path, entries: list[tuple[int, str]]) -> dict[str, int]:
     return pages
 
 
-def build_with_toc(ctx: dict) -> tuple[Path, Path | None]:
-    """Muc luc co so trang: luot 1 lay danh sach tieu de, luot 2 dung PDF de dem trang, luot 3 ghi so trang that."""
+def build_with_toc(ctx: dict, build_fn=None) -> tuple[Path, Path | None]:
+    """Lập mục lục qua ba lượt gồm lấy danh sách tiêu đề, đọc số trang từ PDF và ghi lại bản cuối.
+
+    build_fn nhận ngữ cảnh và dữ liệu mục lục, rồi trả về bản Word và danh sách tiêu đề. Mặc định dùng hàm dựng Báo cáo 1.
+    """
+    build = build_fn or globals()["build"]
     _, headings = build(ctx)
     entries = [(lvl, t) for lvl, t in headings if lvl <= TOC_LEVELS]
     out, _ = build(ctx, entries)

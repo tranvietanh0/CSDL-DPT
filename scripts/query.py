@@ -1,8 +1,8 @@
-"""Buoc 4: tim 5 anh giong nhat voi mot anh cay moi.
+"""Tìm các ảnh cây gần nhất với ảnh truy vấn và in khoảng cách, điểm tương đồng cùng thời gian xử lý.
 
-    python scripts/query.py --image path/to/tree.jpg [--top-k 5] [--backend linear|kdtree|rtree|quadtree|kmeans]
-                            [--genus Quercus,Betula] [--group broadleaf] [--license "CC BY-SA 4.0"]
-                            [--weights color=0.3,shape=0.25,texture=0.2,deep=0.25] [--json out.json] [--fig out.png]
+Chạy python scripts/query.py --image data/queries/query_02.jpg.
+Dùng --top-k để chọn số kết quả, --backend để chọn chỉ mục và --weights để đặt trọng số.
+Có thể lọc theo --genus, --group hoặc --license và xuất thêm kết quả bằng --json hay --fig.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from treedb import config  # noqa: E402
 from treedb.search import BACKENDS, Searcher, explain, to_jsonable  # noqa: E402
 
 
+# Đổi chuỗi gán trọng số thành từ điển tên bộ và giá trị số.
 def parse_weights(s: str | None) -> dict | None:
     if not s:
         return None
@@ -39,6 +40,7 @@ def main():
     ap.add_argument("--fig", default=None)
     args = ap.parse_args()
 
+    # Tạo bộ tìm kiếm, ghép bộ lọc từ tham số và chạy truy vấn.
     searcher = Searcher(weights=parse_weights(args.weights))
     filters = {f: set(v.split(",")) for f, v in (("genus", args.genus), ("group_label", args.group),
                                                  ("license", args.license)) if v}

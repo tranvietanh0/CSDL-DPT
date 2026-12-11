@@ -6,6 +6,7 @@ SQLite và tìm 5 ảnh giống nhất với một ảnh cây mới.
 
 Báo cáo đầy đủ: `docs/BaoCao_HeCSDL_AnhCay.docx` / `docs/BaoCao_HeCSDL_AnhCay.pdf`.
 Báo cáo 1 (nội dung 1 và 2, hạn 22/10/2026): `docs/BaoCao1_Nhom27_NoiDung1-2.docx` / `.pdf`.
+Báo cáo 2 (nội dung 3 và 4, hạn 03/12/2026): `docs/BaoCao2_Nhom27_NoiDung3-4.docx` / `.pdf`.
 Hướng dẫn dùng demo web: `docs/HUONG_DAN_DEMO.md`.
 
 ## Cấu trúc
@@ -31,9 +32,12 @@ python scripts/extract_features.py     # 2-3. tách nền (lưu data/images_nobg
 python scripts/build_index.py          # 3b. chỉ mục kd-tree (PCA) + phân cụm K-means
 python scripts/run_evaluation.py       # 4c. đánh giá leave-one-out (P@5, mAP, so sánh backend)
 python scripts/analyze_features.py      # 2. phân tích giá trị thông tin đặc trưng (Fisher, 1-NN), hình 15-16
+python scripts/analyze_dataset.py       # 1. mức đáp ứng tiêu chí bố cục, nguồn gốc nhãn (hình 18), cần onnxruntime
+python -m treedb.quality               # (chạy trong src/) kiểm tra ảnh tách nền sạch, ảnh minh hoạ của báo cáo
 python scripts/make_figures.py         # hình minh hoạ + ví dụ truy vấn
 python scripts/build_docs.py           # sinh báo cáo docx + pdf
 python scripts/build_report1.py         # Báo cáo 1 (nội dung 1, 2) docx + pdf
+python scripts/build_report2.py         # Báo cáo 2 (nội dung 3, 4) docx + pdf
 
 python scripts/query.py --image data/queries/query_01.jpg --backend linear --fig out.png   # truy vấn 1 ảnh
 python scripts/query.py --image data/queries/query_01.jpg --backend rtree --genus Quercus,Betula   # cây R + lọc theo chi

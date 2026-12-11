@@ -2,6 +2,14 @@
 
 Bố cục theo kiểu bài báo / công cụ thực nghiệm: đầu trang (tiêu đề, nhóm, tóm tắt), các mục đánh số,
 hình và bảng có chú thích, công thức hiển thị bằng LaTeX, tên chi viết nghiêng.
+
+Trang gồm: thanh bên (chọn chỉ mục, K, trọng số w, lọc siêu dữ liệu) và 5 mục:
+  1. Ảnh truy vấn (tải lên hoặc chọn ảnh có sẵn trong CSDL)
+  2. Tiền xử lý: ảnh sau chuẩn hoá và sau tách nền + bảng thông số lần truy vấn
+  3. Top-K kết quả, mỗi ảnh kèm sim, D và d̃ từng bộ đặc trưng
+  4. Phản hồi liên quan (đánh dấu R/N rồi truy vấn lại theo Rocchio)
+  5. Chi tiết tính toán: bảng khoảng cách, công thức, thời gian, vector trung gian, chỉ mục, đánh giá
+Mọi tính toán nằm trong gói treedb (search.Searcher); file này chỉ lo giao diện.
 """
 from __future__ import annotations
 
@@ -17,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+# Thêm src/ vào đường dẫn import để dùng được gói treedb
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -31,7 +40,7 @@ LOAD_ERRORS = (RuntimeError, ImportError, OSError, sqlite3.Error)  # CSDL trốn
 
 
 def _mod(name: str):
-    """Nạp một mô-đun treedb (import trễ để trang không chết khi gói chưa sẵn sàng)."""
+    """Nạp mô-đun treedb khi cần để giao diện có thể báo lỗi nếu thiếu thư viện."""
     return importlib.import_module(f"treedb.{name}")
 
 
@@ -41,8 +50,7 @@ def esc(x) -> str:
 
 @st.cache_resource(show_spinner="Đang nạp CSDL đặc trưng…")
 def load_backend():
-    """Một Searcher dùng chung cho cả phiên. Kết nối phải dùng được giữa các luồng, vì Streamlit chạy
-    mỗi lượt tương tác ở một luồng khác còn sqlite3 mặc định buộc kết nối với luồng đã tạo ra nó."""
+    """Dùng chung một Searcher cho các lượt tương tác. Streamlit có thể chạy mỗi lượt trên một luồng khác, nên kết nối SQLite phải cho phép truy cập từ nhiều luồng."""
     from treedb.search import Searcher
 
     module = _mod("db")
@@ -66,8 +74,8 @@ def stop_with_load_error(exc: Exception) -> None:
 
 
 @st.cache_data(show_spinner=False)
-def sample_images(size: int = 30) -> list[dict]:  # 30 ảnh lấy ngẫu nhiên để chọn làm ảnh truy vấn
-    """Lấy ngẫu nhiên (ổn định giữa các lần chạy lại) một số ảnh trong CSDL."""  # seed cố định = tái lập
+def sample_images(size: int = 30) -> list[dict]:  # Lấy mẫu 30 ảnh để người dùng chọn ảnh truy vấn.
+    """Lấy ngẫu nhiên (ổn định giữa các lần chạy lại) một số ảnh trong CSDL."""  # Dùng hạt giống cố định để tái tạo cùng một mẫu.
     rows = [dict(r) for r in _mod("db").list_images(_mod("db").connect())]
     random.Random(42).shuffle(rows)
     return [{k: r.get(k) for k in ("image_id", "filename", "path", "genus")} for r in rows[:size]]
@@ -111,14 +119,14 @@ def weight_sliders(names: list[str]) -> dict:
     """Một slider cho mỗi bộ đặc trưng; trả về trọng số đã chuẩn hoá (tổng = 1)."""
     if not names:
         return {}
-    defaults = _mod("config").DEFAULT_WEIGHTS  # trọng số mặc định trong cấu hình dự án
+    defaults = _mod("config").DEFAULT_WEIGHTS  # Lấy trọng số mặc định từ cấu hình dự án.
     raw = {n: st.sidebar.slider(f"w({SET_LABELS.get(n, n).lower()})", 0.0, 1.0, float(defaults.get(n, 0.0)), 0.05,
                                 key=f"w_{n}") for n in names}
     total = sum(raw.values())
     if total <= 0.0:
         st.sidebar.warning("Tổng trọng số bằng 0 – tạm dùng trọng số đều nhau cho mọi bộ.")
         return {n: 1.0 / len(raw) for n in raw}
-    return {n: v / total for n, v in raw.items()}  # tổng = 1
+    return {n: v / total for n, v in raw.items()}  # Tổng trọng số sau khi chuẩn hóa bằng 1.
 
 
 def filter_widgets(searcher) -> dict:
@@ -132,7 +140,7 @@ def render_sidebar(searcher) -> dict:
     """Vẽ thanh bên và trả về cấu hình truy vấn người dùng đã chọn."""
     st.sidebar.html('<div class="side-title">Tham số thực nghiệm</div>'
                     '<div class="side-sub">Thay đổi rồi chạy lại truy vấn để so sánh.</div>')
-    qp = st.query_params  # ?backend=kmeans&debug=1 -> giá trị mặc định (phục vụ demo / chụp màn hình)
+    qp = st.query_params  # Đọc chế độ chỉ mục và hiển thị chi tiết từ tham số URL.
     side_section("Chọn ứng viên")
     backend = st.sidebar.selectbox("Cấu trúc chỉ mục", BACKENDS, format_func=BACKEND_LABELS.get,
                                    index=BACKENDS.index(qp.get("backend")) if qp.get("backend") in BACKENDS else 0)
@@ -148,6 +156,7 @@ def render_sidebar(searcher) -> dict:
             "filters": {k: v for k, v in filters.items() if v}}
 
 
+# Đầu trang: tiêu đề, tóm tắt và các số liệu tổng quan đọc trực tiếp từ CSDL và results/evaluation.json
 def render_header(conn, searcher) -> None:
     summary = _mod("db").summary(conn) or {}
     sets = summary.get("feature_sets", {})
@@ -195,8 +204,10 @@ def pick_query_source() -> tuple[str | None, int | None]:
     pick = st.selectbox("Ảnh trong CSDL", range(len(rows)),
                         format_func=lambda i: f"{rows[i]['filename']} — {rows[i]['genus'] or 'chưa rõ chi'}")
     row = rows[pick]
+    # Ảnh chọn từ CSDL đã được tách nền và nằm trong data/images_nobg.
+    # Khi truy vấn, ảnh này vẫn qua các bước chuẩn hóa, tách nền và trích rút đặc trưng.
     path = Path(str(row["path"]))
-    if not path.exists():  # đường dẫn lưu trong CSDL không còn đúng -> ghép lại từ NOBG_DIR
+    if not path.exists():  # Dựng lại đường dẫn từ NOBG_DIR khi đường dẫn trong CSDL không còn dùng được.
         path = Path(_mod("config").NOBG_DIR) / str(row["filename"])
     st.image(str(path), width="stretch")
     exclude = st.checkbox("Loại chính ảnh này khỏi kết quả (leave-one-out)", value=True,
@@ -326,7 +337,7 @@ def render_details(res: dict, show_debug: bool, num: Numbering) -> None:
             if "blocks" not in feature:
                 continue
             with st.expander(f"Vector đặc trưng – {SET_LABELS.get(name, name)} ({feature['vector'].size} chiều)"):
-                # các khối có số chiều khác nhau -> dùng Series để pandas tự căn hàng (NaN ở ô thiếu)
+                # Dùng Series để căn các khối khác độ dài, điền NaN vào ô thiếu.
                 st.dataframe(pd.DataFrame({n: pd.Series([round(float(x), 4) for x in v])
                                            for n, v in feature["blocks"].items()}))
     with tabs[4]:
@@ -340,6 +351,7 @@ def render_details(res: dict, show_debug: bool, num: Numbering) -> None:
         st.code(_mod("search").explain(res))
 
 
+# Tab "Đánh giá thực nghiệm": đọc kết quả đã tính sẵn trong results/evaluation.json (không tính lại)
 def render_evaluation(num: Numbering) -> None:
     ev = load_json("evaluation.json")
     if not ev:
@@ -361,6 +373,7 @@ def render_evaluation(num: Numbering) -> None:
                    f"{fb['p_at_k_before']:.3f} → {fb['p_at_k_after']:.3f}.")
 
 
+# Vẽ biểu đồ giá trị trung gian của ảnh truy vấn (dùng lại visualize.plot_query_features)
 def render_debug_plots(res: dict, num: Numbering) -> None:
     from treedb import visualize
 
@@ -383,10 +396,12 @@ def run_query(searcher, options: dict, path: str, exclude_id: int | None) -> dic
         return None
 
 
+# Lưu kết quả trong session_state vì Streamlit chạy lại tệp sau mỗi thao tác.
 def remember(result: dict, options: dict, exclude: set[int] | None) -> None:
     st.session_state.update(last_result=result, last_options=options, feedback_history=[], last_exclude=exclude)
 
 
+# Nạp CSDL từ bộ nhớ đệm, sau đó hiển thị thanh bên và các phần của trang.
 def main() -> None:
     st.set_page_config(page_title="CBIR ảnh cây – Nhóm 27", layout="wide")
     inject_style()
@@ -405,7 +420,7 @@ def main() -> None:
         if st.button("Thực hiện truy vấn", type="primary", disabled=query_path is None, width="stretch"):
             if (result := run_query(searcher, options, query_path, exclude_id)) is not None:
                 remember(result, options, {exclude_id} if exclude_id else None)
-    auto = st.query_params.get("auto")  # ?auto=query_01.jpg -> tự chạy một ảnh trong data/queries (phục vụ demo)
+    auto = st.query_params.get("auto")  # Dùng auto=query_01.jpg để chạy ngay ảnh thử tương ứng.
     if auto and "last_result" not in st.session_state:
         auto_path = Path(_mod("config").QUERY_DIR) / str(auto)
         if auto_path.exists() and (result := run_query(searcher, options, str(auto_path), None)) is not None:

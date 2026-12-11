@@ -1,6 +1,6 @@
-"""Phan tich dinh luong noi dung 1-2 (giong / khac giua cac chi, gia tri thong tin cua tung khoi dac trung).
+"""Định lượng điểm giống và khác giữa các chi cũng như giá trị thông tin của các khối đặc trưng.
 
-    python scripts/analyze_features.py      -> results/feature_analysis.json + docs/figures/15_*.png, 16_*.png
+Chạy python scripts/analyze_features.py để ghi results/feature_analysis.json và tạo hình 15, 16.
 """
 from __future__ import annotations
 
@@ -20,10 +20,12 @@ from treedb import analysis, config, db  # noqa: E402
 OUT = config.RESULTS_DIR / "feature_analysis.json"
 FIG_BOX = config.FIG_DIR / "15_genus_feature_boxplots.png"
 FIG_TRIPLET = config.FIG_DIR / "16_similarity_triplet.png"
+# Bốn thuộc tính dùng để vẽ biểu đồ hộp theo chi.
 BOX_FEATURES = ["Tỉ lệ cao/rộng (HCN cơ bản)", "Solidity (độ đặc tán)", "Sắc độ H trung bình vùng cây (°)",
                 "Mật độ cạnh"]
 
 
+# Mỗi ô trình bày một thuộc tính, mỗi hộp biểu diễn một chi.
 def plot_boxplots(conn, rep: dict, out: Path) -> Path:
     sets = {f["set_name"]: f for f in db.list_feature_sets(conn)}
     imgs = {i["image_id"]: i for i in db.list_images(conn)}
@@ -46,12 +48,13 @@ def plot_boxplots(conn, rep: dict, out: Path) -> Path:
     return out
 
 
+# Minh họa độ tương đồng bằng hai ảnh cùng chi và một ảnh khác chi.
 def plot_triplet(conn, rep: dict, out: Path) -> Path:
     ex = rep["example"]
     imgs = db.get_images(conn, ex["image_ids"])
     fig, axes = plt.subplots(1, 3, figsize=(11, 4))
     for ax, iid, gn, tag in zip(axes, ex["image_ids"], ex["genera"], "ABC"):
-        ax.imshow(Image.open(imgs[iid]["path"]))
+        ax.imshow(Image.open(config.NOBG_DIR / imgs[iid]["filename"]))   # Dùng thư mục ảnh của bản sao dự án hiện tại nếu đường dẫn lưu trong CSDL thuộc máy khác.
         ax.set_title(f"Ảnh {tag}: {imgs[iid]['filename']} ({gn})", fontsize=10)
         ax.axis("off")
     fig.tight_layout()
@@ -62,6 +65,7 @@ def plot_triplet(conn, rep: dict, out: Path) -> Path:
 
 def main():
     conn = db.connect()
+    # Phân tích dữ liệu, ghi JSON và in thứ hạng các khối theo độ chính xác 1-NN.
     rep = analysis.analyze(conn)
     OUT.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[analysis] {OUT}  ({rep['n_labeled']} anh co nhan, {len(rep['genera'])} chi)")

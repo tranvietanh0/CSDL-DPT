@@ -1,7 +1,9 @@
-"""Buoc 5: sinh toan bo hinh minh hoa + vi du truy van cho bao cao (docs/figures, results/query_examples).
+"""Tạo hình minh họa cho báo cáo và kết quả trung gian của bốn truy vấn mẫu.
 
-    python scripts/make_figures.py
+Chạy python scripts/make_figures.py.
 """
+# Ghi hình minh họa vào docs/figures và kết quả truy vấn mẫu vào results/query_examples.
+# Dùng quét tuyến tính cho query_01, query_02, cây k-d cho query_03 và K-means cho query_04.
 from __future__ import annotations
 
 import csv
@@ -11,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from treedb import config, db, visualize  # noqa: E402
+from treedb.quality import REPORT_EXAMPLES, SEGMENTATION_EXAMPLES  # noqa: E402
 from treedb.search import Searcher, explain, to_jsonable  # noqa: E402
 
 FIG = config.FIG_DIR
@@ -21,11 +24,11 @@ def main():
     FIG.mkdir(parents=True, exist_ok=True)
     QEX.mkdir(parents=True, exist_ok=True)
     conn = db.connect()
-    imgs = db.list_images(conn)
-    print("[fig] dataset samples ->", visualize.plot_dataset_samples(FIG / "01_dataset_samples.png"))
+    print("[fig] dataset samples ->", visualize.plot_dataset_samples(FIG / "01_dataset_samples.png",
+                                                                    filenames=REPORT_EXAMPLES))
     print("[fig] dataset stats   ->", visualize.plot_dataset_stats(conn, FIG / "02_dataset_stats.png"))
-    seg_names = [imgs[i]["filename"] for i in range(0, len(imgs), max(1, len(imgs) // 5))][:5]
-    print("[fig] segmentation    ->", visualize.plot_segmentation_examples(FIG / "03_segmentation.png", seg_names))
+    print("[fig] segmentation    ->", visualize.plot_segmentation_examples(FIG / "03_segmentation.png",
+                                                                          SEGMENTATION_EXAMPLES))
     print("[fig] block diagram   ->", visualize.plot_block_diagram(FIG / "04_block_diagram.png"))
     print("[fig] feature dims    ->", visualize.plot_feature_dims(conn, FIG / "05_feature_sets.png"))
     print("[fig] clusters        ->", visualize.plot_clusters(conn, FIG / "06_clusters.png"))
@@ -34,7 +37,7 @@ def main():
         print("[fig] evaluation      ->", visualize.plot_evaluation(visualize.load_report(rep_path),
                                                                     FIG / "07_evaluation.png"))
 
-    # Vi du truy van voi cac anh thu (khong nam trong CSDL)
+    # Chạy các ảnh truy vấn thử đã giữ riêng khỏi CSDL.
     searcher = Searcher(conn)
     queries = list(csv.DictReader(open(config.QUERY_MANIFEST, encoding="utf-8")))
     examples = []

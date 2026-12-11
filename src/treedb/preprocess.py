@@ -1,10 +1,8 @@
-"""Chuan hoa anh tho ve cung kich thuoc (IMAGE_SIZE x IMAGE_SIZE), cay nam giua anh.
+"""Chuẩn hóa ảnh thô thành ảnh RGB vuông và loại ảnh lặp gần.
 
-- Xoay theo EXIF, chuyen RGB.
-- Thu nho sao cho canh ngan = IMAGE_SIZE, sau do cat giua (center crop) thanh hinh vuong.
-- Loai anh trung lap gan (perceptual hash / DCT, khoang cach Hamming <= 6).
-- Loai cac anh da bi danh dau khi kiem duyet thu cong (data/manual_exclude.csv).
-- Ghi data/manifest.csv (moi dong = 1 anh trong CSDL).
+Sửa hướng theo EXIF, đổi kích thước theo cạnh ngắn rồi cắt giữa.
+Áp dụng danh sách kiểm duyệt, dùng pHash để phát hiện ảnh lặp gần và giữ riêng ảnh truy vấn có nhãn chi.
+Ghi danh sách ảnh và nguồn gốc vào data/manifest.csv và data/queries.csv.
 """
 from __future__ import annotations
 
@@ -17,33 +15,46 @@ from PIL import Image, ImageOps
 from . import config
 
 
+# Chuẩn hóa ảnh về kích thước vuông được cấu hình.
+# Sửa hướng ảnh theo EXIF rồi chuyển sang RGB ba kênh.
+# Đổi kích thước để cạnh ngắn bằng size, giữ tỷ lệ khung bằng nội suy Lanczos.
+# Cắt vùng vuông ở giữa ảnh.
+# Ảnh gốc dọc có thể mất phần ngọn hoặc phần gốc khi cắt.
 def normalize_image(img: Image.Image, size: int = config.IMAGE_SIZE) -> Image.Image:
     img = ImageOps.exif_transpose(img).convert("RGB")
     w, h = img.size
+    # Hệ số đổi kích thước theo cạnh ngắn.
     scale = size / min(w, h)
     nw, nh = max(size, round(w * scale)), max(size, round(h * scale))
     img = img.resize((nw, nh), Image.LANCZOS)
+    # Tọa độ góc trên trái của vùng cắt vuông.
     left, top = (nw - size) // 2, (nh - size) // 2
     return img.crop((left, top, left + size, top + size))
 
 
 def perceptual_hash(img: Image.Image) -> int:
-    """pHash 63 bit: DCT 8x8 (bo DC) cua anh xam 32x32, so voi trung vi - ben voi thay doi nho."""
+    """Tạo pHash 63 bit từ hệ số DCT tần số thấp của ảnh xám 32 × 32, bỏ thành phần DC."""
     import cv2
+    # Lấy khối DCT 8 × 8 ở tần số thấp và bỏ hệ số DC.
+    # Đặt bit 1 cho hệ số vượt trung vị của nhóm hệ số được chọn.
+    # Hai ảnh gần nhau thường cho mã có ít bit khác nhau.
     g = np.asarray(img.convert("L").resize((32, 32), Image.LANCZOS), dtype=np.float32)
     d = cv2.dct(g)[:8, :8].flatten()[1:]
     return int("".join("1" if x > np.median(d) else "0" for x in d), 2)
 
 
-DUP_THRESHOLD = 6  # khoang cach Hamming toi da de coi la anh trung lap
+DUP_THRESHOLD = 6  # Ngưỡng khoảng cách Hamming để coi hai ảnh là trùng gần.
 
 
+# Dùng XOR rồi đếm số bit 1 để tính khoảng cách Hamming.
 def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
 def _split_holdout(rows: list[dict], n_hold: int = config.HOLDOUT_QUERIES) -> tuple[list[dict], list[dict]]:
-    """Tach n_hold anh CO NHAN chi (rai deu) ra lam anh truy van thu (khong dua vao CSDL)."""
+    """Chọn đều n_hold ảnh có nhãn chi để giữ riêng làm ảnh truy vấn thử."""
+    # Bỏ qua tách riêng nếu số ảnh còn lại không đạt ngưỡng tối thiểu.
+    # Đổi tên ảnh truy vấn thành query_XX.jpg và đánh số lại ảnh còn giữ.
     labeled = [i for i, r in enumerate(rows) if r["genus"]]
     if len(rows) - n_hold < config.MIN_IMAGES or len(labeled) < n_hold:
         return rows, []
@@ -65,13 +76,14 @@ def _split_holdout(rows: list[dict], n_hold: int = config.HOLDOUT_QUERIES) -> tu
 
 
 def load_manual_exclusions() -> set[str]:
-    """Danh sach anh bi loai sau khi kiem duyet thu cong bang mat (data/manual_exclude.csv, khoa = tieu de nguon)."""
+    """Đọc tiêu đề nguồn của các ảnh bị loại trong lần kiểm duyệt thủ công."""
     if not config.MANUAL_EXCLUDE.exists():
         return set()
     with open(config.MANUAL_EXCLUDE, encoding="utf-8") as f:
         return {r["source_title"] for r in csv.DictReader(f)}
 
 
+# Chuẩn hóa ảnh thô và trả về số ảnh dự kiến đưa vào bước dựng CSDL.
 def run(min_images: int = config.MIN_IMAGES) -> int:
     config.IMG_DIR.mkdir(parents=True, exist_ok=True)
     with open(config.RAW_MANIFEST, encoding="utf-8") as f:
@@ -81,6 +93,7 @@ def run(min_images: int = config.MIN_IMAGES) -> int:
     out_rows = []
     dup = bad = manual = 0
     for r in raw_rows:
+        # Bỏ ảnh đã loại khi kiểm duyệt bằng mắt.
         if r["commons_title"] in excluded:
             manual += 1
             continue
@@ -91,6 +104,7 @@ def run(min_images: int = config.MIN_IMAGES) -> int:
         except Exception:  # noqa: BLE001
             bad += 1
             continue
+        # Bỏ ảnh nếu pHash cách một mã đã giữ không quá 6 bit.
         h = perceptual_hash(img)
         if any(hamming(h, o) <= DUP_THRESHOLD for o in hashes):
             dup += 1
@@ -100,6 +114,7 @@ def run(min_images: int = config.MIN_IMAGES) -> int:
         fname = f"tree_{image_id:04d}.jpg"
         dest = config.IMG_DIR / fname
         img.save(dest, "JPEG", quality=config.JPEG_QUALITY, optimize=True)
+        # Lưu JPEG đã chuẩn hóa, mã SHA-1 của tệp và thông tin nguồn.
         sha1 = hashlib.sha1(dest.read_bytes()).hexdigest()
         out_rows.append({
             "image_id": image_id, "filename": fname, "width": config.IMAGE_SIZE, "height": config.IMAGE_SIZE,
@@ -108,6 +123,7 @@ def run(min_images: int = config.MIN_IMAGES) -> int:
             "author": r["author"], "license": r["license"], "genus": r["genus"], "group": r["group"],
             "orig_width": r["orig_width"], "orig_height": r["orig_height"],
         })
+    # Tách ảnh truy vấn giữ riêng và ghi hai tệp danh sách.
     out_rows, query_rows = _split_holdout(out_rows)
     with open(config.MANIFEST, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(out_rows[0].keys()))

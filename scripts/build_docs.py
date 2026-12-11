@@ -1,14 +1,16 @@
-"""Sinh bao cao docx + pdf tu ma nguon, CSDL va ket qua danh gia.   python scripts/build_docs.py
+"""Sinh báo cáo Word và PDF từ các tệp CSV, cơ sở dữ liệu SQLite và kết quả đánh giá.
 
-Moi so lieu trong bao cao duoc doc tu: data/manifest.csv, data/queries.csv, data/manual_exclude.csv,
-results/excluded_images.csv, results/evaluation.json, results/index_meta.json, results/query_examples/*.json,
-db/tree_features.sqlite va cac hinh trong docs/figures/.
+Chạy python scripts/build_docs.py. Số liệu và hình minh họa được đọc từ data/, db/, results/ và docs/figures/.
 """
+# Sinh báo cáo tổng hợp và cung cấp các phần dùng chung cho Báo cáo 1 và 2.
+# load_context() đọc số liệu, các hàm sec_* dựng nội dung, còn to_pdf() chuyển Word sang PDF.
 from __future__ import annotations
 
 import csv
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -16,12 +18,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from docx.shared import Cm, Pt  # noqa: E402
 from docx_helpers import Report  # noqa: E402
+from report_refs import REF, REFERENCES  # noqa: E402
 from report_analysis_sections import sec_example, sec_info_value, sec_quant_dataset  # noqa: E402
 from treedb import config, db  # noqa: E402
 
 FIG = config.FIG_DIR
-ASSETS = config.ROOT / "docs" / "assets"  # logo PTIT + khung bia
+ASSETS = config.ROOT / "docs" / "assets"  # Logo PTIT và khung bìa.
 OUT_DOCX = config.ROOT / "docs" / "BaoCao_HeCSDL_AnhCay.docx"
 SOFFICE = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
 GROUP = {"name": "Nhóm 27", "class": "D23 – Lớp 2", "class_no": "02", "no": "27",
@@ -36,6 +40,176 @@ SEG_CUTOUT_TEXT = (
     "chân ảnh; với cây ngược sáng lúc hoàng hôn, khe trời màu cam giữa các cành có thể chưa bị loại hết.")
 SEG_FIG_CAPTION = ("Tách nền: ảnh chuẩn hoá (trên), mặt nạ hình bao của cây (giữa) và ảnh đã tách nền lưu trong "
                    "CSDL (dưới)")
+GROUP_VI = {"broadleaf": "lá rộng", "conifer": "lá kim", "unknown": "chưa rõ"}
+REJECT_VI = {"aspect": "tỉ lệ khung hình", "badcat": "category không phù hợp", "small": "ảnh quá nhỏ",
+             "badword": "tiêu đề có từ khoá loại trừ", "mime": "định dạng file", "palm": "cây cọ"}
+
+
+def sec_references(r: Report, title: str = "Tài liệu tham khảo"):
+    r.h(1, title)
+    for i, (_, text) in enumerate(REFERENCES, 1):
+        para = r.doc.add_paragraph()
+        para.paragraph_format.left_indent = Cm(1.0)
+        para.paragraph_format.first_line_indent = Cm(-1.0)
+        para.paragraph_format.space_after = Pt(4)
+        para.add_run(f"[{i}]\t{text}")
+
+
+def _color_distance(r: Report, fa: dict | None):
+    """Trình bày khoảng cách L1 của từng khối màu và tỷ lệ đóng góp đo được."""
+    r.pm("Khoảng cách màu giữa hai ảnh $X$, $Y$ là khoảng cách L1 trên toàn bộ vector. Vì các khối được nối liền rồi "
+         "cộng thẳng, không chuẩn hoá riêng từng khối, khoảng cách này bằng tổng khoảng cách L1 của từng khối $b$; với một "
+        f"biểu đồ đã chuẩn hoá L1, khoảng cách L1 liên hệ với độ giao của hai biểu đồ [{REF['swain']}]:")
+    r.eq(r"d_{\mathrm{mau}}(X,Y)=\sum_{j}{\left|x_j-y_j\right|}=\sum_{b}{\sum_{j\in b}{\left|x_j-y_j\right|}},\qquad "
+         r"\sum_{j}{\left|h_j-h'_j\right|}=2\left(1-\sum_{j}{\min\left(h_j,h'_j\right)}\right)",
+         "d(màu) = Σ_j |x_j − y_j| = Σ_khối Σ_{j∈khối} |x_j − y_j|;   Σ|h_j − h'_j| = 2(1 − Σ min(h_j, h'_j))")
+    r.p("Khoảng cách của một biểu đồ nhận giá trị 0 khi hai phân bố màu trùng nhau và tối đa 2 khi không có màu chung. "
+        "Vì vậy "
+        "mỗi khối có trọng số ngầm khác nhau: hsv_grid gồm 9 biểu đồ (tối đa 18), hsv_fg và pwh mỗi khối tối đa 2, "
+        "hsv_cum có mọi phần tử không quá 1/72 (tối đa 1), còn moment màu gồm 9 giá trị nằm trong [0, 1] hoặc (−1, 1).")
+    if fa and fa.get("color_block_share"):
+        cb = fa["color_block_share"]
+        rows = [[b, str(v["dim"]), f"{v['mean']:.3f}".replace(".", ","), pct(v["share"])]
+                for b, v in sorted(cb["blocks"].items(), key=lambda kv: -kv[1]["share"])]
+        rows.append(["Cả bộ màu", str(sum(v["dim"] for v in cb["blocks"].values())),
+                     f"{cb['mean_total']:.3f}".replace(".", ","), "100%"])
+        r.table(["Khối", "Chiều", "L1 trung bình giữa 2 ảnh", "Tỉ lệ đóng góp"], rows, widths=[4, 2.2, 5, 4],
+                caption="Đóng góp của từng khối vào khoảng cách màu (đo trên 4 000 cặp ảnh ngẫu nhiên trong CSDL)",
+                size=10, align_center_cols={1, 2, 3})
+        top = max(cb["blocks"].items(), key=lambda kv: kv[1]["share"])
+        low = min(cb["blocks"].items(), key=lambda kv: kv[1]["share"])
+        r.p(f"Như vậy khoảng cách màu chủ yếu do khối {top[0]} quyết định (khoảng {pct(top[1]['share'])}), còn khối "
+            f"{low[0]} gần như không ảnh hưởng (khoảng {pct(low[1]['share'])}). Khi kết hợp với các bộ khác, d(màu) "
+            "được chia cho thang đo của bộ màu (khoảng cách màu trung bình giữa hai ảnh ngẫu nhiên) nên mức chênh lệch này chỉ "
+            "nằm bên trong bộ màu. Hướng cải tiến là chuẩn hoá từng khối theo thang đo riêng rồi gán trọng số cho từng "
+            "khối.")
+
+
+def _color_formulas(r: Report):
+    """Trình bày công thức của các khối màu theo cách cài đặt trong features/color.py."""
+    r.pm("Với $R$ là tập điểm ảnh cây (hoặc điểm ảnh cây trong một ô của lưới 3×3 với hsv_grid) và $q(p)$ là chỉ số "
+         "ô màu HSV chứa điểm ảnh $p$, biểu đồ màu được chuẩn hoá để tổng bằng 1; biểu đồ luỹ tích cộng dồn các ô màu theo thứ "
+        "tự lượng tử hoá và chia cho 72:")
+    r.eq(r"h_j=\frac{1}{|R|}\sum_{p\in R}{\left[q(p)=j\right]},\qquad ch_i=\frac{1}{72}\sum_{j=1}^{i}{h_j}",
+         "h(j) = (số điểm ảnh của R thuộc ô màu j) / |R|;   ch(i) = [h(1) + … + h(i)] / 72")
+    r.pm("Biểu đồ theo trọng số (PWH): mỗi điểm ảnh cây $p$ chia một đơn vị trọng số cho 4 màu đại diện gần nhất "
+         "$N_4(p)$ theo khoảng cách CIE Lab $d_k(p)$ tới màu đại diện $c_k$, rồi cộng trên toàn vùng cây ($N$ điểm ảnh):")
+    r.eq(r"w_k(p)=\frac{1/\left(1+d_k(p)\right)}{\sum_{k'\in N_4(p)}{1/\left(1+d_{k'}(p)\right)}},\qquad "
+         r"\mathrm{pwh}_k=\frac{1}{N}\sum_{p}{w_k(p)}",
+         "w_k(p) = [1/(1 + d_k(p))] / Σ_{k' ∈ N4(p)} 1/(1 + d_k'(p));   pwh_k = (1/N) Σ_p w_k(p)")
+    r.pm(r"Moment màu trên kênh $c\in\{H,S,V\}$ ($P_{c,i}$ là giá trị của điểm ảnh thứ $i$, đã đưa về $[0,1]$); độ "
+         r"lệch được nén về $(-1,1)$ bằng hàm tanh:")
+    r.eq(r"\mu_c=\frac{1}{N}\sum_{i=1}^{N}{P_{c,i}},\qquad \sigma_c=\sqrt{\frac{1}{N}\sum_{i=1}^{N}{\left(P_{c,i}-"
+         r"\mu_c\right)^2}},\qquad s_c=\tanh\left(\frac{1}{N\sigma_c^3}\sum_{i=1}^{N}{\left(P_{c,i}-\mu_c\right)^3}\right)",
+         "μ_c = (1/N) Σ P_c,i;   σ_c = sqrt((1/N) Σ (P_c,i − μ_c)²);   s_c = tanh((1/(N σ_c³)) Σ (P_c,i − μ_c)³)")
+
+
+def _shape_formulas(r: Report):
+    """Trình bày công thức của các khối hình dạng theo features/shape.py."""
+    r.pm(r"Gọi $M$ là mặt nạ cây, $|M|$ là số điểm ảnh của cây, $W\times H$ là kích thước ảnh, $w_b\times h_b$ là kích "
+         r"thước hình chữ nhật cơ bản (khung bao) và $\mathrm{conv}(M)$ là bao lồi. Một số thước đo vùng (khối region), "
+         r"với $a$, $b$ là bán trục lớn và nhỏ của elip có cùng moment bậc hai với vùng cây:")
+    r.eq(r"A=\frac{|M|}{WH},\quad r=\frac{h_b}{w_b},\quad E=\frac{|M|}{w_bh_b},\quad S=\frac{|M|}"
+         r"{\left|\mathrm{conv}(M)\right|},\quad e=\sqrt{1-\frac{b^2}{a^2}}",
+         "A = |M|/(W·H);  r = h_b/w_b;  E = |M|/(w_b·h_b);  S = |M|/|conv(M)|;  e = sqrt(1 − b²/a²)")
+    r.pm(f"Moment Hu [{REF['hu']}] được xây dựng từ moment trung tâm " + r"$\mu_{pq}$ và moment chuẩn hoá $\eta_{pq}$; "
+         r"7 bất biến $\phi_1,\dots,\phi_7$ (công thức của $\phi_1$, $\phi_2$ ở dưới, các bất biến còn lại là tổ hợp bậc "
+         r"ba của $\eta_{pq}$) được lấy logarit vì chênh nhau nhiều bậc:")
+    r.eq(r"\mu_{pq}=\sum_{x}{\sum_{y}{(x-\bar{x})^p(y-\bar{y})^qM(x,y)}},\qquad \eta_{pq}=\frac{\mu_{pq}}"
+         r"{\mu_{00}^{1+(p+q)/2}}",
+         "μ_pq = Σ_x Σ_y (x − x̄)^p (y − ȳ)^q M(x,y);   η_pq = μ_pq / μ_00^(1+(p+q)/2)")
+    r.eq(r"\phi_1=\eta_{20}+\eta_{02},\qquad \phi_2=\left(\eta_{20}-\eta_{02}\right)^2+4\eta_{11}^2,\qquad "
+         r"H_i=-\mathrm{sign}(\phi_i)\log_{10}\left|\phi_i\right|",
+         "φ1 = η20 + η02;  φ2 = (η20 − η02)² + 4η11²;  H_i = −sign(φ_i)·log10|φ_i|")
+    r.pm(r"Lưới 8×8 chia khung bao thành 64 ô $C_{uv}$; hệ số Fourier [" + REF["fourier"] + r"] tính trên đường bao "
+         r"ngoài lấy mẫu $K=128$ điểm $z_k=x_k+i\,y_k$ (bỏ $F_0$ để bất biến tịnh tiến, chia $|F_1|$ để bất biến tỉ lệ, "
+         r"lấy biên độ để bất biến xoay và điểm bắt đầu); profile chia khung bao thành 16 dải ngang $B_t$:")
+    r.eq(r"g_{uv}=\begin{cases}1, & |M\cap C_{uv}|>0{,}15\,|C_{uv}|\\ 0, & \text{ngược lại}\end{cases},\qquad "
+         r"f_m=\frac{\left|F_{m+1}\right|}{\left|F_1\right|},\quad F_m=\sum_{k=0}^{K-1}{z_ke^{-2\pi imk/K}}",
+         "g_uv = 1 nếu |M ∩ C_uv| > 0,15·|C_uv|, ngược lại 0;   f_m = |F_(m+1)|/|F_1|, F_m = Σ_k z_k·e^(−2πimk/K)")
+    r.eq(r"w_t=\frac{1}{w_b}\left|\left\{x:\exists y\in B_t,\ M(x,y)=1\right\}\right|,\quad t=1,\dots,16",
+         "w_t = (số cột của dải B_t có điểm ảnh cây) / w_b,  t = 1…16")
+
+
+def _texture_formulas(r: Report):
+    """Trình bày công thức của các khối kết cấu theo features/texture.py."""
+    r.pm(r"GLCM [" + REF["glcm"] + r"]: ảnh xám trong khung bao được lượng tử hoá $L=32$ mức; $P(i,j)$ là xác suất hai "
+         r"điểm ảnh cách nhau $d$ ($d=1,3$) theo hướng $\theta$ (0°, 45°, 90°, 135°) có mức xám $i$ và $j$; mỗi thuộc "
+         r"tính lấy trung bình theo 4 hướng, contrast được chia cho $(L-1)^2$ và dissimilarity chia cho $L-1$ để về $[0,1]$:")
+    r.eq(r"\mathrm{Con}=\sum_{i,j}{(i-j)^2P(i,j)},\quad \mathrm{Dis}=\sum_{i,j}{|i-j|P(i,j)},\quad "
+         r"\mathrm{Hom}=\sum_{i,j}{\frac{P(i,j)}{1+(i-j)^2}}",
+         "Con = Σ (i−j)² P(i,j);  Dis = Σ |i−j| P(i,j);  Hom = Σ P(i,j)/(1+(i−j)²)")
+    r.eq(r"\mathrm{Ene}=\sqrt{\sum_{i,j}{P(i,j)^2}},\qquad \mathrm{Cor}=\sum_{i,j}{\frac{(i-\mu_i)(j-\mu_j)P(i,j)}"
+         r"{\sigma_i\sigma_j}}",
+         "Ene = sqrt(Σ P(i,j)²);  Cor = Σ (i−μ_i)(j−μ_j) P(i,j) / (σ_i σ_j)")
+    r.pm(r"LBP [" + REF["lbp"] + r"]: mức xám $g_c$ của điểm trung tâm được so sánh với $P$ điểm lân cận $g_p$ trên "
+         r"đường tròn bán kính $R$; chỉ giữ các mẫu đồng nhất (tối đa hai lần chuyển 0↔1) nên biểu đồ có $P+2$ ô:")
+    r.eq(r"\mathrm{LBP}_{P,R}=\sum_{p=0}^{P-1}{s\left(g_p-g_c\right)2^p},\qquad s(u)=\begin{cases}1, & u\geq 0\\ "
+         r"0, & u<0\end{cases}",
+         "LBP(P,R) = Σ_{p=0}^{P−1} s(g_p − g_c)·2^p,  s(u) = 1 nếu u ≥ 0, ngược lại 0")
+    r.pm(r"Hướng cạnh: gradient Sobel $G_x$, $G_y$ cho độ lớn $G$ và hướng $\theta$; biểu đồ 8 hướng $e_k$ được tích luỹ "
+         r"theo độ lớn, mật độ cạnh $\rho$ là tỉ lệ điểm ảnh cây có $G>60$:")
+    r.eq(r"G=\sqrt{G_x^2+G_y^2},\quad \theta=\arctan\frac{G_y}{G_x}\ (\mathrm{mod}\ \pi),\quad "
+         r"e_k=\frac{\sum_{\theta_p\in k}{G_p}}{\sum_{p}{G_p}},\quad \rho=\frac{\left|\left\{p\in M:G_p>60\right\}"
+         r"\right|}{|M|}",
+         "G = sqrt(Gx² + Gy²);  θ = arctan(Gy/Gx) mod π;  e_k = Σ_{θ_p∈k} G_p / Σ G_p;  ρ = |{p ∈ M: G_p > 60}|/|M|")
+    r.pm(r"Tamura [" + REF["tamura"] + r"]: độ thô $F_{crs}$ là trung bình $\log_2$ của kích thước cửa sổ "
+         r"$S_{best}(p)\in\{2^1,\dots,2^5\}$ cho chênh lệch trung bình lớn nhất tại mỗi điểm ảnh cây, chia cho 5; độ "
+         r"tương phản dùng độ lệch chuẩn $\sigma$ và độ nhọn $\alpha_4=\mu_4/\sigma^4$ của mức xám (chia 128 để về khoảng "
+         r"$[0,1]$); tính định hướng dùng tỉ lệ $p_k$ của cạnh mạnh ($G>30$) trong 16 hướng:")
+    r.eq(r"F_{crs}=\frac{1}{5|M|}\sum_{p\in M}{\log_2S_{best}(p)},\quad F_{con}=\frac{\sigma}{128\,\alpha_4^{1/4}},"
+         r"\quad F_{dir}=1+\frac{\sum_{k=1}^{16}{p_k\ln p_k}}{\ln 16}",
+         "F_crs = (1/(5|M|)) Σ log2 S_best(p);  F_con = σ/(128·α4^(1/4));  F_dir = 1 + Σ p_k ln p_k / ln 16")
+    r.pm(r"DCT [" + REF["dct"] + r"]: ảnh xám $f$ thu về $N=64$, giữ 6×6 hệ số tần số thấp nhất ($0\leq u,v<6$) trừ "
+         r"hệ số DC $C(0,0)$, chia cho $255N/4$ để về cùng thang:")
+    r.eq(r"C(u,v)=\alpha(u)\alpha(v)\sum_{x=0}^{N-1}{\sum_{y=0}^{N-1}{f(x,y)\cos\frac{(2x+1)u\pi}{2N}\cos\frac{(2y+1)"
+         r"v\pi}{2N}}}",
+         "C(u,v) = α(u)α(v) Σ_x Σ_y f(x,y)·cos((2x+1)uπ/2N)·cos((2y+1)vπ/2N)")
+
+
+def _texture_background_note(r: Report, fa: dict | None):
+    """Định lượng mức ảnh hưởng của nền trắng trong GLCM và DCT."""
+    tb = (fa or {}).get("texture_background")
+    if not tb:
+        return
+    r.p(f"Lưu ý về nền trắng trong bộ kết cấu: vì GLCM tính trên cả khung bao của cây và DCT tính trên toàn ảnh, hai "
+        f"khối này có chứa nền trắng. Đo trên {tb['n']} ảnh của CSDL, nền trắng chiếm trung vị {pct(tb['bbox']['50'])} "
+        f"khung bao (50% số ảnh trong khoảng {pct(tb['bbox']['25'])}–{pct(tb['bbox']['75'])}) và "
+        f"{pct(tb['image']['50'])} toàn ảnh. Do đó GLCM phản ánh cả độ thưa của tán (nhiều khe nền trắng thì độ tương "
+        "phản cao), còn DCT chủ yếu mô tả hình bóng của cây trên nền trắng. LBP, hướng cạnh và Tamura chỉ lấy thống "
+        "kê tại các điểm ảnh cây, nhưng ở viền tán các điểm lân cận và cạnh vẫn chạm nền trắng. Hướng cải tiến là "
+        "chỉ đếm các cặp điểm ảnh cùng thuộc cây khi lập GLCM và tính DCT trên mặt nạ.")
+
+
+def _l2_block_note(r: Report, fa: dict | None):
+    """Giải thích chuẩn hóa z-score từng chiều và kết hợp các khối bằng khoảng cách L2."""
+    r.pm(r"Cách chuẩn hoá và kết hợp các khối trong bộ hình dạng và bộ kết cấu: mọi chiều $j$ của bộ được chuẩn hoá "
+         r"z-score theo trung bình $\mu_j$ và độ lệch chuẩn $\sigma_j$ của chiều đó trên toàn CSDL (lưu trong bảng "
+         r"feature_stats), rồi khoảng cách giữa hai ảnh là khoảng cách Euclid trên toàn bộ vector:")
+    r.eq(r"z_j=\frac{x_j-\mu_j}{\sigma_j},\qquad d(X,Y)=\sqrt{\sum_{j}{\left(z_j(X)-z_j(Y)\right)^2}}",
+         "z_j = (x_j − μ_j)/σ_j;   d(X,Y) = sqrt(Σ_j (z_j(X) − z_j(Y))²)")
+    lb = (fa or {}).get("l2_block_share")
+    if not lb:
+        return
+    r.p("Các khối không có trọng số riêng: sau chuẩn hoá, mỗi chiều có phương sai 1 nên đóng góp kỳ vọng của một khối "
+        "vào bình phương khoảng cách tỉ lệ với số chiều của khối. Tỉ lệ đóng góp đo trên 4 000 cặp ảnh "
+        f"ngẫu nhiên (Bảng {r.tab_no + 1}).")
+    rows = []
+    for s, title in (("shape", "Hình dạng"), ("texture", "Kết cấu / bố cục")):
+        if s not in lb:
+            continue
+        tot = sum(v["dim"] for v in lb[s]["blocks"].values())
+        for b, v in lb[s]["blocks"].items():
+            rows.append([title, b, str(v["dim"]), pct(v["dim"] / tot), pct(v["share"])])
+    r.table(["Bộ", "Khối", "Chiều", "Tỉ lệ số chiều", "Đóng góp đo được"], rows, widths=[3.6, 2.6, 1.8, 3.6, 3.6],
+            caption="Đóng góp của từng khối vào bình phương khoảng cách L2 (bộ hình dạng và bộ kết cấu)", size=10,
+            align_center_cols={2, 3, 4})
+    big = {s: max(lb[s]["blocks"].items(), key=lambda kv: kv[1]["share"]) for s in lb}
+    r.p("Như vậy khối nhiều chiều chi phối khoảng cách: "
+        + "; ".join(f"{b} chiếm khoảng {pct(v['share'])} ở bộ {'hình dạng' if s == 'shape' else 'kết cấu'}"
+                    for s, (b, v) in big.items())
+        + ". Hướng cải tiến là chia khoảng cách của từng khối cho căn bậc hai số chiều của khối, hoặc gán trọng số "
+          "cho từng khối theo giá trị thông tin đo được ở mục đánh giá giá trị thông tin.")
 
 
 def _avg_kb(folder: Path) -> float:
@@ -44,7 +218,7 @@ def _avg_kb(folder: Path) -> float:
 
 
 # ---------------------------------------------------------------------------------------
-# Nap so lieu
+# Nạp số liệu.
 # ---------------------------------------------------------------------------------------
 def load_context() -> dict:
     ctx: dict = {}
@@ -56,7 +230,13 @@ def load_context() -> dict:
     gate = config.RESULTS_DIR / "excluded_images.csv"
     ctx["gate_excluded"] = list(csv.DictReader(open(gate, encoding="utf-8"))) if gate.exists() else []
     raw = config.RAW_MANIFEST
-    ctx["n_raw"] = sum(1 for _ in open(raw, encoding="utf-8")) - 1 if raw.exists() else None
+    # Đếm bản ghi CSV vì một trường trong bản ghi có thể chứa ký tự xuống dòng.
+    raw_rows = list(csv.DictReader(open(raw, encoding="utf-8"))) if raw.exists() else []
+    ctx["n_raw"] = len(raw_rows) or None
+    raw_titles = {r_["commons_title"] for r_ in raw_rows}
+    ctx["n_manual_matched"] = sum(1 for e in ctx["manual_excluded"] if e["source_title"] in raw_titles)
+    if ctx["n_raw"]:   # Suy ra số ảnh trùng lặp hoặc lỗi đọc trong bước chuẩn hóa.
+        ctx["n_dedup_removed"] = ctx["n_raw"] - ctx["n_manual_matched"] - len(rows) - len(ctx["queries"])
     cache = config.CACHE_DIR / "commons_info.json"
     ctx["n_candidates"] = len(json.loads(cache.read_text(encoding="utf-8"))) if cache.exists() else None
     log = config.RESULTS_DIR / "build_dataset.log"
@@ -66,6 +246,16 @@ def load_context() -> dict:
         if m:
             ctx["filter_line"] = m.group(0)
             ctx["n_accept"], ctx["n_total"], ctx["rejects"] = int(m.group(1)), int(m.group(2)), eval(m.group(3))
+    # Ưu tiên thống kê lần tạo bộ dữ liệu đã lưu trong results/collect_stats.json.
+    # Bộ nhớ đệm có thể được cập nhật ở lần thu thập khác.
+    collect = config.RESULTS_DIR / "collect_stats.json"
+    if collect.exists():
+        cs = json.loads(collect.read_text(encoding="utf-8"))
+        ctx["n_candidates"] = cs["n_candidates"]
+        for k in ("n_accept", "n_total", "rejects"):
+            ctx.setdefault(k, cs[k])
+    quality = config.RESULTS_DIR / "dataset_quality.json"
+    ctx["quality"] = json.loads(quality.read_text(encoding="utf-8")) if quality.exists() else None
     conn = db.connect()
     ctx["db"] = db.summary(conn)
     ctx["feature_sets"] = db.list_feature_sets(conn)
@@ -86,18 +276,18 @@ def load_context() -> dict:
 
 
 def pct(x: float) -> str:
-    return f"{100 * x:.1f}%"
+    return f"{100 * x:.1f}%".replace(".", ",")
 
 
 def f3(x: float) -> str:
-    return f"{x:.3f}"
+    return f"{x:.3f}".replace(".", ",")
 
 
 # ---------------------------------------------------------------------------------------
-# Cac phan cua bao cao
+# Các phần của báo cáo.
 # ---------------------------------------------------------------------------------------
 def cover(r: Report, ctx: dict, title: str = "BÁO CÁO BÀI TẬP LỚN", note: str = ""):
-    """Bia theo mau PTIT: khung trang tri, logo, ten de tai, bang thong tin nhom."""
+    """Tạo bìa PTIT gồm khung trang trí, logo, tên đề tài và thông tin nhóm."""
     from docx.enum.table import WD_TABLE_ALIGNMENT
     from docx.shared import Cm, Pt
 
@@ -224,13 +414,15 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
         ("Đối tượng: ", "cây thân gỗ trưởng thành (cây gỗ lớn, cây lá rộng hoặc lá kim), loại trừ cây cọ/dừa "
                         "(không phải cây thân gỗ thực thụ), cây bụi, cây non và tranh vẽ/ảnh nghệ thuật."),
         ("Bố cục: ", "mỗi ảnh chứa đúng một cây hoàn chỉnh (thấy cả thân và toàn bộ tán, tán không bị khung hình "
-                     "cắt), cây là chủ thể chính nằm gần giữa ảnh và đủ lớn (cao ít nhất khoảng 1/4 chiều cao ảnh)."),
+                     "cắt), cây là chủ thể chính nằm gần giữa ảnh và đủ lớn (cao ít nhất khoảng 1/4 chiều cao ảnh). "
+                     "Đây là tiêu chí dùng khi sưu tầm và kiểm duyệt; mức đáp ứng thực tế được đo lại ở mục 2.6."),
         ("Góc chụp: ", "chụp ngang tầm mắt từ phía bên (không chụp từ trên cao, không ngước từ gốc, không cận cảnh "
                        "vỏ/lá)."),
         ("Định dạng lưu trữ: ", f"JPEG, {config.IMAGE_SIZE}×{config.IMAGE_SIZE} điểm ảnh, không gian màu RGB 8 bit, "
                                 f"chất lượng nén {config.JPEG_QUALITY}; ảnh gốc được thu nhỏ sao cho cạnh ngắn bằng "
-                                f"{config.IMAGE_SIZE} rồi cắt giữa (center-crop) thành hình vuông nên vật thể ở tâm "
-                                f"ảnh luôn được giữ nguyên và các ảnh có tỉ lệ khung hình đồng nhất."),
+                                f"{config.IMAGE_SIZE} rồi cắt giữa (center-crop) thành hình vuông, nên mọi ảnh có cùng "
+                                "tỉ lệ khung hình 1:1. Với ảnh gốc dạng dọc, phép cắt giữa bỏ đi một phần phía trên "
+                                "và phía dưới nên ngọn cây có thể bị cắt (mục 2.6)."),
         ("Tách nền: ", "ảnh lưu trong CSDL chỉ còn cây trên nền trắng (thư mục data/images_nobg); ảnh chuẩn hoá còn "
                        "nền (data/images) chỉ là dữ liệu trung gian để tách nền. Ảnh truy vấn được tách nền theo "
                        "đúng cách đó trước khi so sánh."),
@@ -238,7 +430,7 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
                                   "phép, chi (genus) và nhóm hình thái (lá rộng/lá kim) nếu xác định được từ category."),
     ])
     r.h(2, "2.2. Nguồn và quy trình sưu tầm")
-    r.p("Ảnh được sưu tầm tự động từ kho ảnh mở Wikimedia Commons thông qua MediaWiki API (module "
+    r.p(f"Ảnh được sưu tầm tự động từ kho ảnh mở Wikimedia Commons thông qua MediaWiki API [{REF['commons']}] (module "
         "src/treedb/collect.py). Điểm xuất phát là các category về “cây mọc đơn lẻ” (Solitary trees) vì đây là "
         "những bức ảnh có đúng bố cục một cây hoàn chỉnh giữa khung hình: các category theo loài (Solitary Quercus "
         "robur, Solitary Betula pendula, Solitary Pinus sylvestris, Solitary Juglans regia, Solitary Alnus glutinosa, "
@@ -252,11 +444,14 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
         "đề/category chứa từ khoá không phù hợp (map, diagram, leaf, bark, trunk, detail, flower, aerial, panorama, "
         "forest, avenue, bonsai, painting, palm…); loại cây cọ."
         + (f" Kết quả: chấp nhận {ctx['n_accept']}/{ctx['n_total']} file; số file bị loại theo lý do: "
-           f"{ctx['rejects']}." if ctx.get("rejects") else ""),
+           + "; ".join(f"{REJECT_VI.get(k, k)} {v}" for k, v in ctx["rejects"].items()) + "."
+           if ctx.get("rejects") else ""),
         "Sắp xếp ưu tiên nguồn “thuần” (category cây đơn lẻ theo loài → ảnh chất lượng → cây đơn lẻ chung/theo "
-        f"quốc gia) và tải tối đa 1 000 ảnh ở độ rộng 1 024 px → {ctx['n_raw'] or '…'} ảnh thô.",
-        f"Chuẩn hoá {config.IMAGE_SIZE}×{config.IMAGE_SIZE}; khử trùng lặp bằng perceptual hash (DCT 8×8, khoảng "
-        "cách Hamming ≤ 6).",
+        f"quốc gia) và tải tối đa 1 000 ảnh ở độ rộng 1 024 px → {ctx['n_raw'] or '…'} ảnh thô tải thành công.",
+        f"Chuẩn hoá {config.IMAGE_SIZE}×{config.IMAGE_SIZE}; khử trùng lặp bằng perceptual hash [{REF['phash']}] "
+        "(DCT 8×8 của ảnh xám 32×32, khoảng cách Hamming ≤ 6)"
+        + (f" → loại {ctx['n_dedup_removed']} ảnh trùng lặp hoặc không đọc được." if ctx.get("n_dedup_removed")
+           is not None else "."),
         f"Kiểm duyệt thủ công bằng mắt toàn bộ ảnh trên các bảng ghép 30 ảnh (contact sheet): loại "
         f"{len(ctx['manual_excluded'])} ảnh không đạt tiêu chí bố cục (tán bị cắt, cây quá nhỏ/xa, nhiều cây, cận "
         "cảnh, chủ thể là công trình/người, rừng ngập mặn…). Danh sách loại được lưu theo tiêu đề nguồn trong "
@@ -268,7 +463,28 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
         f"Kết quả: {n_db} ảnh đã tách nền trong CSDL (đạt yêu cầu ≥ {config.MIN_IMAGES} ảnh).",
     ]
     r.numbered(steps)
-    r.figure(FIG / "01_dataset_samples.png", "Một số ảnh trong CSDL sau chuẩn hoá và tách nền (nhãn chi nếu có)", 16)
+    if ctx.get("n_raw") and ctx.get("n_dedup_removed") is not None:
+        n1 = ctx["n_raw"] - ctx["n_manual_matched"]
+        n2 = n1 - ctx["n_dedup_removed"]
+        n3 = n2 - len(ctx["queries"])
+        r.p(f"Số ảnh qua từng bước được tổng hợp ở Bảng {r.tab_no + 1}; mỗi bước chỉ loại các ảnh còn lại sau bước trước, nên "
+            "các con số cộng trừ khớp nhau tới đúng số ảnh trong CSDL. Số ảnh trùng lặp và số ảnh lỗi đọc ở bước "
+            "khử trùng lặp không tách riêng được vì nhật ký lần chạy gốc không được lưu.")
+        r.table(["Bước", "Số ảnh bị loại / tách ra", "Số ảnh còn lại"], [
+            ["Ảnh thô tải về (data/raw_manifest.csv)", "", str(ctx["n_raw"])],
+            ["Kiểm duyệt thủ công (data/manual_exclude.csv)", f"−{ctx['n_manual_matched']}", str(n1)],
+            ["Chuẩn hoá + khử trùng lặp (trùng lặp hoặc lỗi đọc)", f"−{ctx['n_dedup_removed']}", str(n2)],
+            ["Tách ảnh truy vấn thử (data/queries)", f"−{len(ctx['queries'])}", f"{n3} (data/images)"],
+            ["Cổng kiểm soát chất lượng sau tách nền", f"−{len(ctx['gate_excluded'])}",
+             f"{n3 - len(ctx['gate_excluded'])} (CSDL)"],
+        ], widths=[8.5, 3.5, 4.0], caption="Số ảnh qua từng bước xây dựng bộ dữ liệu", size=10.5,
+            align_center_cols={1, 2})
+    r.p(f"Các ảnh minh hoạ trong báo cáo (ảnh mẫu ở Hình {r.fig_no + 1}, ví dụ tách nền và ví dụ so sánh ba ảnh) được chọn trong "
+        "các ảnh tách nền sạch: qua kiểm tra tự động (src/treedb/quality.py: cây không chạm mép ảnh, không dính dải "
+        "nền ở gốc, chỉ gồm một vùng liền, không phải ảnh đen trắng) rồi duyệt lại bằng mắt. Các ảnh tách nền "
+        "chưa tốt vẫn nằm trong CSDL và được nêu ở mục 2.6.")
+    r.figure(FIG / "01_dataset_samples.png", "Một số ảnh tiêu biểu trong CSDL sau chuẩn hoá và tách nền (ảnh tách "
+             "nền sạch được chọn để minh hoạ; nhãn chi nếu có)", 16)
 
     r.h(2, "2.3. Thống kê bộ dữ liệu")
     groups = Counter(i.get("group_label") or "unknown" for i in imgs)
@@ -283,14 +499,41 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
         ["Dung lượng trung bình / ảnh", f"{_avg_kb(config.NOBG_DIR):.0f} KB (đã tách nền); "
                                         f"{sum(int(x['file_size']) for x in rows) / len(rows) / 1024:.0f} KB (trước tách nền)"],
         ["Kích thước ảnh gốc (rộng × cao)", f"{min(ow)}–{max(ow)} × {min(oh)}–{max(oh)} px"],
-        ["Nhóm hình thái", ", ".join(f"{k}: {v}" for k, v in groups.most_common())],
+        ["Nhóm hình thái", ", ".join(f"{GROUP_VI.get(k, k)}: {v}" for k, v in groups.most_common())],
         ["Số ảnh có nhãn chi (genus)", f"{sum(v for k, v in genus.items() if k)} ({len([k for k in genus if k])} chi)"],
-        ["Giấy phép", ", ".join(f"{k or '(không rõ)'}: {v}" for k, v in lic.most_common(6))],
+        ["Giấy phép", f"{len(lic)} loại giấy phép mở, chi tiết ở Bảng {r.tab_no + 3}"],
     ], widths=[6, 10], caption="Thống kê tổng quan bộ dữ liệu")
     top = [[g, str(c), "lá kim" if g in ("Pinus", "Picea", "Abies", "Larix", "Cedrus", "Juniperus", "Taxus")
             else "lá rộng"] for g, c in genus.most_common(12) if g]
     r.table(["Chi (genus)", "Số ảnh", "Nhóm"], top, widths=[5, 3, 4], caption="Các chi có nhiều ảnh nhất",
             align_center_cols={1, 2})
+    lic_rows = [[k or "(không rõ)", str(v), pct(v / n_db)] for k, v in lic.most_common()]
+    half = (len(lic_rows) + 1) // 2      # Đặt hai phần của bảng cạnh nhau để tiết kiệm chỗ.
+    left, right = lic_rows[:half], lic_rows[half:] + [["", "", ""]] * (half - len(lic_rows[half:]))
+    r.table(["Giấy phép", "Số ảnh", "Tỉ lệ", "Giấy phép", "Số ảnh", "Tỉ lệ"],
+            [a + b for a, b in zip(left, right)] + [["Tổng cộng", str(sum(lic.values())), "100%", "", "", ""]],
+            widths=[3.6, 1.6, 2.0, 3.6, 1.6, 2.0], caption="Số ảnh theo giấy phép (đầy đủ mọi loại)", size=10,
+            align_center_cols={1, 2, 4, 5})
+    lab = (ctx.get("quality") or {}).get("labels")
+    if lab:
+        n_lab = sum(v for k, v in genus.items() if k)
+        r.rich([("Độ tin cậy của nhãn chi. ", {"bold": True}), (f"Nhãn chi được gán tự động, không kiểm tra lại bằng tay: hệ thống tìm tên các "
+            f"chi cây thân gỗ (biểu thức chính quy) trong danh sách category và tiêu đề của file trên Wikimedia "
+            f"Commons rồi lấy chi xuất hiện nhiều nhất. Bảng {r.tab_no + 1} phân loại {n_lab} nhãn theo nguồn gốc. Nhãn từ "
+            "category “Solitary <chi>” đáng tin nhất vì category này do cộng đồng Commons phân loại theo loài; nhãn từ "
+            "category khác có thể sai khi category nói về địa điểm, nhóm cây hay một cây khác trong ảnh; nhãn chỉ "
+            f"dựa vào tên file ít tin cậy nhất. Có {lab['ambiguous']} ảnh mà văn bản nguồn nhắc tới nhiều chi khác nhau. "
+            f"{n_db - n_lab} ảnh còn lại không xác định được chi. Vì vậy nhãn chi chỉ dùng để đánh giá đặc trưng và "
+            "kết quả tìm kiếm (không dùng khi tìm kiếm), và các chỉ số đánh giá cần được hiểu là có sai số do nhãn.", {})])
+        r.table(["Nguồn gốc nhãn chi", "Số ảnh", "Tỉ lệ", "Độ tin cậy"], [
+            ["Category “Solitary <chi>” (phân loại theo loài)", str(lab["solitary_category"]),
+             pct(lab["solitary_category"] / n_lab), "Cao"],
+            ["Category khác có chứa tên chi", str(lab["other_category"]), pct(lab["other_category"] / n_lab),
+             "Trung bình"],
+            ["Chỉ khớp tên chi trong tên file", str(lab["title_only"]), pct(lab["title_only"] / n_lab), "Thấp"],
+            ["Tổng số ảnh có nhãn", str(n_lab), "100%", ""],
+        ], widths=[8.0, 2.2, 2.4, 3.4], caption="Nguồn gốc và độ tin cậy của nhãn chi tự động", size=10.5,
+            align_center_cols={1, 2, 3})
     r.figure(FIG / "02_dataset_stats.png", "Phân bố một số thuộc tính bậc thấp trên toàn bộ dữ liệu: sắc độ, độ "
              "bão hoà, độ sáng trung bình của vùng cây; tỉ lệ vùng cây; tỉ lệ cao/rộng; số ảnh theo nhóm", 16)
 
@@ -299,12 +542,13 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
     cov_med = sorted(cov)[len(cov) // 2] if cov else 0
     r.p("Điểm giống nhau (là cơ sở để các đặc trưng “tìm sự tương đồng” hoạt động):", bold=True)
     r.bullets([
-        "Ảnh gốc có bố cục ba tầng thống nhất: phần trên là bầu trời (xanh lam, trắng xám hoặc ánh hoàng hôn), phần giữa là "
-        "tán cây, phần dưới là mặt đất (cỏ, ruộng, cát, tuyết). Cây là thành phần liên thông lớn nhất và nằm gần "
-        f"tâm ảnh; vùng cây chiếm trung vị khoảng {pct(cov_med)} diện tích ảnh. Sau khi tách nền chỉ còn tầng "
-        "giữa (cây) trên nền trắng.",
-        "Trục chính của vật thể gần như thẳng đứng, thân cây ở dưới nhỏ hơn tán ở trên nên profile bề rộng theo "
-        "chiều cao có dạng “rộng ở giữa/trên, hẹp ở gốc”.",
+        "Phần lớn ảnh gốc có bố cục ba tầng: phần trên là bầu trời (xanh lam, trắng xám hoặc ánh hoàng hôn), phần "
+        "giữa là tán cây, phần dưới là mặt đất (cỏ, ruộng, cát, tuyết). Ngoại lệ là ảnh có mặt nước, núi hay công "
+        "trình ở nền, ảnh ngược sáng và ảnh đen trắng. Cây thường là thành phần liên thông lớn nhất và nằm gần tâm "
+        f"ảnh; vùng cây chiếm trung vị khoảng {pct(cov_med)} diện tích ảnh. Sau khi tách nền chỉ còn tầng giữa "
+        "(cây) trên nền trắng.",
+        "Trục chính của cây thường gần thẳng đứng, thân ở dưới nhỏ hơn tán ở trên nên profile bề rộng theo chiều "
+        "cao thường có dạng “rộng ở giữa/trên, hẹp ở gốc” (cây nghiêng do gió hoặc mọc trên sườn dốc là ngoại lệ).",
         "Màu chủ đạo của vật thể thuộc dải xanh lục – nâu – xám; màu nền thuộc dải xanh lam – trắng (trời) và "
         "xanh lục – vàng – nâu (đất). Vì vậy biểu đồ màu toàn ảnh của các ảnh gốc khá giống nhau (nền lấn át màu "
         "của cây); đây là lý do ảnh được tách nền trước khi lưu và trích rút đặc trưng.",
@@ -313,11 +557,7 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
     ])
     r.p("Điểm khác nhau (là cơ sở để các đặc trưng “tìm sự khác biệt” hoạt động):", bold=True)
     r.bullets([
-        ("Loài/chi → hình dạng tán: ", "sồi (Quercus), óc chó (Juglans) có tán tròn rộng, thân ngắn; dương "
-                                       "(Populus), bạch dương (Betula) có tán cao hẹp, thân mảnh; thông (Pinus) có "
-                                       "tán không đối xứng, thân lộ dài; keo (Acacia/Vachellia) tán phẳng hình ô. "
-                                       "Điều này thể hiện ở tỉ lệ cao/rộng, tâm sai, solidity, moment Hu, lưới "
-                                       "8×8 và profile bề rộng."),
+        ("Loài/chi → hình dạng tán: ", _crown_shape_text(ctx.get("feature_analysis"))),
         ("Mùa và trạng thái lá: ", "lá xanh mùa hè, vàng/cam mùa thu, trụi lá mùa đông, phủ tuyết/sương giá; "
                                    "sắc độ (H) và độ bão hoà (S) của vùng cây thay đổi mạnh; cây trụi lá có mật "
                                    "độ cạnh và LBP đặc trưng khác cây có lá."),
@@ -329,25 +569,95 @@ def sec_dataset(r: Report, ctx: dict, seg_ref: str = "mục 4.2"):
         ("Khoảng cách chụp: ", f"tỉ lệ vùng cây dao động từ {pct(min(cov)) if cov else '…'} đến "
                                f"{pct(max(cov)) if cov else '…'}, tức cùng một loài có thể xuất hiện với kích "
                                "thước khác nhau trong khung; các đặc trưng hình dạng được chuẩn hoá theo hình chữ "
-                               "nhật cơ bản để giảm ảnh hưởng này."),
+                               "nhật cơ bản nên giảm được, nhưng không loại hết, ảnh hưởng này (mục 2.6)."),
     ])
 
     if ctx.get("feature_analysis"):
         sec_quant_dataset(r, ctx["feature_analysis"], "2.5")
+    if ctx.get("quality"):
+        sec_dataset_quality(r, ctx, "2.6", seg_ref)
+
+
+def _crown_shape_text(fa: dict | None) -> str:
+    """Mô tả khác biệt về dáng tán giữa các chi dựa trên số đo trung bình."""
+    tail = (" Thông (Pinus) thường có tán không đối xứng, thân lộ dài; keo (Acacia/Vachellia) có tán phẳng hình ô. "
+            "Khác biệt này thể hiện ở tỉ lệ cao/rộng, tâm sai, solidity, moment Hu, lưới 8×8 và profile bề rộng, "
+            "nhưng phân bố của các chi chồng lấn nhau nhiều (mục 2.5).")
+    if not fa:
+        return tail.strip()
+    pg = fa["per_genus"]
+    asp = {g: pg[g]["Tỉ lệ cao/rộng (HCN cơ bản)"][0] for g in fa["genera"]}
+    tall, wide = sorted(asp, key=asp.get)[-2:][::-1], sorted(asp, key=asp.get)[:2]
+    f2 = lambda v: f"{v:.2f}".replace(".", ",")  # noqa: E731
+    return (f"theo số đo trung bình, {' và '.join(tall)} có tán cao nhất so với bề rộng (tỉ lệ cao/rộng "
+            f"{'; '.join(f2(asp[g]) for g in tall)}), còn {' và '.join(wide)} có tán rộng nhất "
+            f"({'; '.join(f2(asp[g]) for g in wide)}).{tail}")
+
+
+def sec_dataset_quality(r: Report, ctx: dict, num: str, seg_ref: str):
+    """Trình bày mức đáp ứng tiêu chí bố cục theo số đo mặt nạ và các hạn chế của bộ ảnh."""
+    q, imgs = ctx["quality"], ctx["images"]
+    n, hp, th = q["n"], q["height_pct"], q["thresholds"]
+    cov = sorted(i["fg_coverage"] for i in imgs if i.get("fg_coverage"))
+    land = n - q["portrait"]
+    r.h(2, f"{num}. Mức đáp ứng tiêu chí bố cục và các hạn chế của bộ dữ liệu")
+    r.p("Để kiểm tra lại các tiêu chí ở mục 2.1, nhóm tính mặt nạ hình bao của cây (SegFormer, như ở bước tách nền) "
+        "trên ảnh đã chuẩn hoá của từng ảnh trong CSDL rồi đo: tỉ lệ chiều dài mép trên của ảnh bị vùng cây chạm "
+        f"vào (vượt {pct(th['top_cut'])} được coi là tán chạm hoặc bị cắt ở đỉnh), chiều cao khung bao của cây so với "
+        "chiều cao ảnh, tỉ lệ diện tích vùng cây và độ bão hoà màu trung bình (script scripts/analyze_dataset.py, kết "
+        "quả trong results/dataset_quality.json). Các ngưỡng này do nhóm chọn; số ảnh chạm mép là ước lượng tự động, "
+        "có thể đếm thừa khi mặt nạ dính vào hàng cây ở nền phía sau.")
+    r.table(["Tiêu chí (mục 2.1)", "Kết quả đo trên CSDL", "Đánh giá"], [
+        ["Cùng kích thước", f"{n}/{n} ảnh {config.IMAGE_SIZE}×{config.IMAGE_SIZE}, JPEG", "Đạt"],
+        ["Cây nằm giữa ảnh", "Tâm vùng cây lệch tâm ảnh ≤ 30% mỗi trục (cổng kiểm soát chất lượng)",
+         "Đạt theo ngưỡng"],
+        ["Cây hoàn chỉnh, tán không bị cắt", f"{q['crown_cut_top']}/{n} ảnh ({pct(q['crown_cut_top'] / n)}) có vùng "
+         f"cây chạm mép trên; ảnh gốc dọc: {q['crown_cut_top_portrait']}/{q['portrait']} "
+         f"({pct(q['crown_cut_top_portrait'] / q['portrait'])}), ảnh gốc ngang: {q['crown_cut_top_landscape']}/{land} "
+         f"({pct(q['crown_cut_top_landscape'] / land)})", "Chưa đạt hoàn toàn"],
+        ["Cây đủ lớn (cao ≥ 1/4 ảnh)", f"{q['small_tree']} ảnh cây thấp hơn 1/4 chiều cao ảnh, "
+         f"{q['below_third']} ảnh thấp hơn 1/3", "Gần đạt"],
+        ["Tỉ lệ vật trong khung tương đồng", f"Chiều cao cây / chiều cao ảnh: trung vị {pct(hp['50'])}, 50% số ảnh "
+         f"trong {pct(hp['25'])}–{pct(hp['75'])}, 90% trong {pct(hp['5'])}–{pct(hp['95'])}; diện tích vùng cây "
+         f"{pct(cov[0])}–{pct(cov[-1])}", "Chưa đồng đều"],
+    ], widths=[4.2, 8.6, 3.2], caption="Mức đáp ứng các tiêu chí bố cục của bộ dữ liệu", size=10)
+    r.p("Các hạn chế còn lại của bộ dữ liệu:", bold=True)
+    r.bullets([
+        ("Tán bị cắt và kích thước cây không đồng đều: ", "nguyên nhân chính là phép cắt giữa ảnh gốc về hình "
+         "vuông (ảnh gốc dọc mất phần trên) và khoảng cách chụp khác nhau giữa các ảnh. Hướng khắc phục: cắt khung "
+         "vuông quanh khung bao của cây có chừa lề (thay cho cắt giữa) để cây luôn trọn vẹn và chiếm tỉ lệ khung hình "
+         "gần như nhau, đồng thời loại hoặc thay các ảnh cây quá nhỏ."),
+        ("Nhiều ảnh trong cùng một loạt chụp: ", f"một số tác giả đóng góp cả loạt ảnh cùng nơi chụp, đôi khi chính "
+         f"một cây ở các thời điểm khác nhau; {pct(q['same_author_nn'])} số ảnh có ảnh giống nhất (theo embedding "
+         "sâu) là ảnh cùng tác giả. Khử trùng lặp bằng perceptual hash chỉ loại được ảnh gần như giống hệt, nên các "
+         "chỉ số đánh giá dựa trên ảnh gần nhất được báo cáo thêm ở dạng loại ảnh cùng tác giả (phần đánh giá giá trị "
+         "thông tin của đặc trưng)."),
+        ("Nhãn chi tự động và mất cân bằng: ", "xem mục 2.3; nhãn chưa được kiểm tra bằng tay và số ảnh giữa các chi "
+         "chênh lệch lớn."),
+        ("Điều kiện chụp: ", f"{q['grayscale']} ảnh đen trắng hoặc gần đơn sắc (độ bão hoà trung bình dưới "
+         f"{pct(th['gray_saturation'])}) nên đặc trưng màu gần như không có tác dụng; nhiều ảnh ngược sáng, sương mù "
+         "hoặc đã chỉnh màu nghệ thuật."),
+        ("Chất lượng tách nền: ", "một số ảnh còn sót hàng cây bụi hoặc hàng cây ở chân trời dính liền gốc cây, và "
+         f"ở vài ảnh cây quá nhỏ hoặc cây chết khô, mặt nạ giữ lại thảm cây bụi thay vì cây chính ({seg_ref})."),
+    ])
+    r.figure(FIG / "18_dataset_limitations.png", "Ví dụ hạn chế (ảnh đã tách nền lưu trong CSDL): tán bị cắt ở ảnh gốc "
+             "dọc (trên), cây nhỏ trong khung (giữa), loạt ảnh cùng tác giả, cùng nơi chụp (dưới)", 15.5)
 
 
 def sec_features(r: Report, ctx: dict, seg_ref: str = "mục 4.2", with_analysis: bool = True):
     fs = {f["set_name"]: f for f in ctx["feature_sets"]}
     r.h(1, "3. Các bộ đặc trưng nhận diện cây (Nội dung 2)")
     r.h(2, "3.1. Định hướng thiết kế")
-    r.p("Theo lý thuyết truy vấn ảnh dựa trên nội dung, ảnh được mô tả bằng các thuộc tính bậc thấp: màu sắc "
+    r.p(f"Theo lý thuyết truy vấn ảnh dựa trên nội dung [{REF['slides']}], ảnh được mô tả bằng các thuộc tính bậc thấp: màu sắc "
         "của vật thể, hình dạng/kích thước vật thể, và bố cục/kết cấu (độ thô, độ tương phản, hướng "
         "sắp xếp của các nét). Mỗi loại thuộc tính bắt được một khía cạnh khác nhau của sự giống/khác, nên hệ "
         "thống xây dựng ba bộ đặc trưng thủ công tương ứng và bổ sung một bộ đặc trưng ngữ nghĩa bậc cao "
         "(embedding từ mạng nơ-ron tích chập) để thu hẹp “khoảng cách ngữ nghĩa”. Các bộ được lưu trữ riêng, có "
         "độ đo khoảng cách riêng và được kết hợp theo trọng số khi truy vấn. Mọi đặc trưng đều được tính trên "
-        "ảnh đã tách nền (cây trên nền trắng): màu và kết cấu chỉ lấy các điểm ảnh cây, hình dạng dùng mặt nạ "
-        "hình bao của cây, embedding chạy trên toàn ảnh đã tách nền.")
+        "ảnh đã tách nền (cây trên nền trắng): bộ màu chỉ đếm các điểm ảnh cây; bộ hình dạng dùng mặt nạ hình bao "
+        "của cây; bộ kết cấu lấy thống kê tại các điểm ảnh cây (LBP, hướng cạnh, Tamura) nhưng GLCM tính trên cả "
+        "khung bao của cây và DCT tính trên toàn ảnh, nên hai khối này có chứa nền trắng (mục 3.4); embedding chạy "
+        "trên toàn ảnh đã tách nền.")
     r.table(["Bộ đặc trưng", "Số chiều", "Độ đo", "Trả lời câu hỏi", "Tìm tương đồng", "Tìm khác biệt"], [
         ["1. Màu sắc", str(fs["color"]["dim"]), "L1", "Cây có màu gì, phân bố ở đâu trên tán?",
          "Cùng mùa, cùng loại lá", "Lá xanh ↔ vàng ↔ trụi lá; lá kim sẫm ↔ lá rộng sáng"],
@@ -363,7 +673,7 @@ def sec_features(r: Report, ctx: dict, seg_ref: str = "mục 4.2", with_analysis
     r.h(2, f"3.2. Bộ đặc trưng 1 – Màu sắc ({fs['color']['dim']} chiều, độ đo L1)")
     r.p("Không gian màu HSV được chọn thay cho RGB vì H (sắc độ) tách biệt “màu gì” khỏi độ sáng, ít phụ thuộc "
         "thiết bị và điều kiện chiếu sáng. Mỗi kênh được lượng tử hoá thành m mức, tổng số ô màu n = 8×3×3 = 72 "
-        "(H chia mịn hơn vì mang nhiều thông tin nhất). Biểu đồ tần suất H(M) = [h1, …, hn] với hj là số điểm ảnh "
+        f"(H chia mịn hơn vì mang nhiều thông tin nhất). Biểu đồ tần suất [{REF['swain']}] H(M) = [h1, …, hn] với hj là số điểm ảnh "
         "thuộc ô màu j, được chuẩn hoá L1 (Σhj = 1) để không phụ thuộc số điểm ảnh. Vì ảnh đã tách nền, mọi biểu "
         "đồ chỉ đếm các điểm ảnh cây: nếu đếm cả nền trắng thì ô màu trắng sẽ chiếm phần lớn biểu đồ và lấn át màu "
         "của cây (hiệu ứng che mặt). Bộ màu gồm 5 khối, trong đó hsv_cum và pwh là hai kỹ thuật nâng cao khắc phục việc hai màu gần nhau rơi vào hai ô khác nhau:")
@@ -374,18 +684,18 @@ def sec_features(r: Report, ctx: dict, seg_ref: str = "mục 4.2", with_analysis
         ["hsv_grid", "144", "Chia hộp bao của cây thành lưới 3×3, mỗi vùng biểu đồ 4×2×2 = 16 ô (chỉ điểm ảnh cây)",
          "Quan hệ không gian của màu trên cây: ngọn ↔ thân, rìa trái ↔ phải; phân biệt cây cùng tổng màu nhưng "
          "bố trí khác (thân nâu lộ dài, tán sáng ở ngọn…)"],
-        ["hsv_cum", "72", "Biểu đồ tần suất luỹ tích của vùng cây: ch_i = Σ_{j≤i} h_j (chia cho 72 để cùng thang "
-                          "với các khối khác)",
+        ["hsv_cum", "72", "Biểu đồ tần suất luỹ tích của vùng cây [" + REF["stricker"] + "]: ch(i) = h(1) + h(2) "
+                          "+ … + h(i), chia cho 72",
          "Hai màu lân cận không còn bị coi là khác hẳn: lệch một ô chỉ làm thay đổi ít giá trị luỹ tích; nhược "
          "điểm là phụ thuộc thứ tự sắp xếp các ô màu"],
-        ["pwh", "72", "Biểu đồ theo trọng số (PWH): 72 màu đại diện = tâm các ô HSV; mỗi điểm ảnh cây góp trọng số "
-                      "tỉ lệ nghịch với khoảng cách CIE Lab tới 4 màu đại diện gần nhất",
+        ["pwh", "72", "Biểu đồ theo trọng số (PWH) [" + REF["pwh"] + "]: 72 màu đại diện = tâm các ô HSV; mỗi điểm "
+                      "ảnh cây góp trọng số tỉ lệ nghịch với khoảng cách CIE Lab tới 4 màu đại diện gần nhất",
          "Mô phỏng cảm nhận màu của mắt người, bền với nhiễu và dao động độ sáng"],
-        ["moments", "9", "Trung bình, độ lệch chuẩn, độ lệch (skewness) của H, S, V trên vùng cây",
+        ["moments", "9", f"Trung bình, độ lệch chuẩn, độ lệch (skewness) của H, S, V trên vùng cây [{REF['stricker']}]",
          "Mô tả gọn phân bố màu; bền với nhiễu lượng tử hoá (hai màu gần nhau rơi vào hai ô khác nhau)"],
     ], widths=[2.3, 1.3, 5.2, 7.2], caption="Các khối của bộ đặc trưng màu sắc", size=9.5)
-    r.p("Khoảng cách giữa hai biểu đồ dùng L1-norm: d(X, Y) = Σ|xj − yj|, tương đương 2·(1 − giao của hai biểu "
-        "đồ); giá trị 0 khi hai phân bố màu trùng nhau và tối đa 2 cho mỗi biểu đồ khi không có màu chung.")
+    _color_formulas(r)
+    _color_distance(r, ctx.get("feature_analysis"))
 
     r.h(2, "3.3. Bộ đặc trưng 2 – Hình dạng tán/thân cây (113 chiều, độ đo L2)")
     r.p(f"Đặc trưng hình dạng được tính trên mặt nạ nhị phân của vật thể ({seg_ref}) và được thiết kế để ít phụ thuộc "
@@ -394,41 +704,55 @@ def sec_features(r: Report, ctx: dict, seg_ref: str = "mục 4.2", with_analysis
         ["region", "10", "Diện tích tương đối; tỉ lệ cao/rộng của hình chữ nhật cơ bản; extent (diện tích/hình "
                          "chữ nhật); solidity (diện tích/bao lồi); tâm sai; độ dài trục chính, trục phụ; hướng trục "
                          "chính; độ lệch tâm (dx, dy)",
-         "Các thước đo hình dạng cơ bản: tán cao hẹp (dương, bạch dương) ↔ tán tròn rộng (sồi); tán đặc ↔ tán "
-         "thưa/lõm (cây trụi lá có solidity thấp)"],
-        ["hu", "7", "7 moment bất biến Hu, lấy −sign·log10|φ|", "Bất biến với tịnh tiến, tỉ lệ và xoay; mô tả "
-                                                                  "phân bố khối lượng của hình"],
+         "Các thước đo hình dạng cơ bản: tán cao hẹp (đoạn, bạch dương) ↔ tán tròn rộng (sồi, óc chó); tán đặc ↔ "
+         "tán thưa/lõm (cây trụi lá có solidity thấp)"],
+        ["hu", "7", f"7 moment bất biến Hu [{REF['hu']}], lấy −sign·log10|φ|", "Bất biến với tịnh tiến, tỉ lệ và "
+                                                                              "xoay; mô tả phân bố khối lượng của hình"],
         ["grid", "64", "Đặt lưới 8×8 lên hình chữ nhật cơ bản, ô = 1 nếu > 15% diện tích ô là vật thể (chuẩn hoá "
                        "thước đo về cùng kích thước)", "Chuỗi nhị phân mô tả hình thể; so sánh trực tiếp dáng cây: "
                                                        "tán tròn, tán hình nón, thân dài ở dưới…"],
-        ["fourier", "16", "Đường bao ngoài lấy mẫu 128 điểm; biến đổi Fourier; bỏ F0 (tịnh tiến), chia F1 (tỉ lệ), "
-                          "lấy biên độ (bất biến xoay) của 16 hệ số tiếp theo",
+        ["fourier", "16", f"Đường bao ngoài lấy mẫu 128 điểm; biến đổi Fourier [{REF['fourier']}]; bỏ F0 (tịnh "
+                          "tiến), chia F1 (tỉ lệ), lấy biên độ (bất biến xoay) của 16 hệ số tiếp theo",
          "Mô tả độ gồ ghề/độ đối xứng của đường viền tán ở nhiều tần số"],
         ["profile", "16", "Chia hình chữ nhật cơ bản thành 16 dải ngang từ đỉnh xuống gốc, mỗi dải = tỉ lệ bề rộng "
                           "bị vật thể chiếm", "“Chữ ký” dáng cây theo chiều cao: nơi tán rộng nhất, độ dài thân "
                                               "lộ, tán hình ô (rộng trên) hay hình nón (rộng dưới)"],
     ], widths=[2.0, 1.2, 6.3, 6.5], caption="Các khối của bộ đặc trưng hình dạng", size=9.5)
-    r.p("Các chiều có thang đo khác nhau nên trước khi tính khoảng cách Euclid (L2) mỗi chiều được chuẩn hoá "
-        "z-score theo thống kê của CSDL (trung bình, độ lệch chuẩn lưu trong bảng feature_stats).")
+    _shape_formulas(r)
 
     r.h(2, "3.4. Bộ đặc trưng 3 – Kết cấu và bố cục (85 chiều, độ đo L2)")
     r.table(["Khối", "Chiều", "Cách tính", "Giá trị thông tin"], [
-        ["glcm", "10", "Ma trận đồng xuất hiện mức xám (32 mức, khoảng cách 1 và 3, trung bình 4 hướng) trên vùng "
-                       "bao của cây: contrast, dissimilarity, homogeneity, energy, correlation",
-         "Độ thô/mịn và độ tương phản của tán: lá kim mịn đều ↔ lá rộng thô; tán đặc ↔ tán thưa lộ trời"],
-        ["lbp", "28", "Biểu đồ Local Binary Pattern đồng nhất (P=8,R=1: 10 ô; P=16,R=2: 18 ô) trên điểm ảnh vùng cây",
+        ["glcm", "10", f"Ma trận đồng xuất hiện mức xám [{REF['glcm']}] (32 mức, khoảng cách 1 và 3, trung bình 4 "
+                       "hướng) trên toàn bộ khung bao của cây, gồm cả nền trắng bên trong khung bao: contrast, "
+                       "dissimilarity, homogeneity, energy, correlation",
+         "Độ thô/mịn và độ tương phản của tán; phần nền trắng xen giữa cành cũng góp vào (tán thưa nhiều khe hở "
+         "↔ tán đặc)"],
+        ["lbp", "28", f"Biểu đồ Local Binary Pattern đồng nhất [{REF['lbp']}] (P=8,R=1: 10 ô; P=16,R=2: 18 ô), "
+                      "đếm tại các điểm ảnh cây (điểm sát viền có lân cận là nền trắng)",
          "Mẫu vi kết cấu cục bộ, bất biến với thay đổi độ sáng đơn điệu; phân biệt lá, cành trụi, tuyết phủ"],
-        ["edge", "9", "Biểu đồ 8 hướng gradient Sobel (trọng số biên độ) + mật độ cạnh",
+        ["edge", "9", "Gradient Sobel tính trên khung bao; biểu đồ 8 hướng (trọng số biên độ) và mật độ cạnh lấy "
+                      "tại các điểm ảnh cây, gồm cả cạnh giữa cây và nền trắng ở viền",
          "Hướng sắp xếp các nét (cành thẳng đứng của cây trụi lá ↔ tán lá đẳng hướng) và “độ sắc của các nét”"],
-        ["tamura", "3", "Độ thô (coarseness), độ tương phản (contrast), tính định hướng (directionality)",
+        ["tamura", "3", f"Độ thô (coarseness), độ tương phản (contrast), tính định hướng (directionality) "
+                        f"[{REF['tamura']}], lấy trung bình tại các điểm ảnh cây; cửa sổ trung bình của độ thô và "
+                        "gradient có thể chứa nền trắng",
          "Ba thuộc tính kết cấu gần với cảm nhận của người"],
-        ["dct", "35", "Ảnh xám thu về 64×64, biến đổi cosine rời rạc, lấy khối 6×6 tần số thấp bỏ hệ số DC",
-         "Bố cục tổng thể (phân bố sáng tối theo vùng lớn), đại diện cho đánh chỉ số trên miền nén (JPEG)"],
+        ["dct", "35", f"Ảnh xám đã giải nén của toàn ảnh (gồm cả nền trắng) thu về 64×64, biến đổi cosine rời rạc "
+                      f"hai chiều [{REF['dct']}], lấy khối 6×6 tần số thấp, bỏ hệ số DC",
+         "Bố cục sáng – tối tổng thể của hình bóng cây trên nền trắng (phân bố theo vùng lớn)"],
     ], widths=[2.0, 1.2, 6.3, 6.5], caption="Các khối của bộ đặc trưng kết cấu / bố cục", size=9.5)
+    r.p(f"Lưu ý về khối dct: đây là DCT tính lại trên toàn ảnh đã giải nén và thu nhỏ, không phải các hệ số DCT của "
+        f"từng khối 8×8 mà chuẩn JPEG [{REF['jpeg']}] lưu sẵn trong tệp. Đánh chỉ số trực tiếp trên miền nén sẽ đọc "
+        "các hệ số khối 8×8 đó mà không cần giải nén; cách làm của nhóm chỉ dùng chung nguyên lý (năng lượng ảnh tập "
+        "trung ở vài hệ số tần số thấp) để mô tả bố cục tổng thể bằng ít chiều, và phải giải nén ảnh trước khi tính.")
+    _texture_formulas(r)
+    _texture_background_note(r, ctx.get("feature_analysis"))
+    _l2_block_note(r, ctx.get("feature_analysis"))
 
     r.h(2, "3.5. Bộ đặc trưng 4 (mở rộng) – Embedding sâu MobileNetV2 (1280 chiều, độ đo cosine)")
     r.p("Các thuộc tính bậc thấp không nắm bắt hết ngữ nghĩa (“khoảng cách ngữ nghĩa”). Để bổ sung, hệ thống dùng "
-        "mạng MobileNetV2 huấn luyện sẵn trên ImageNet (định dạng ONNX, chạy bằng ONNX Runtime trên CPU): ảnh được "
+        f"mạng MobileNetV2 [{REF['mobilenet']}] huấn luyện sẵn trên ImageNet [{REF['imagenet']}] (định dạng ONNX, "
+        f"chạy bằng ONNX Runtime [{REF['onnx']}] trên CPU): ảnh được "
         "thu về 224×224, chuẩn hoá theo trung bình/độ lệch chuẩn ImageNet, lấy đầu ra của lớp Global Average "
         "Pooling (1280 chiều, trước lớp phân loại) và chuẩn hoá L2. Độ tương đồng cosine giữa hai embedding phản "
         "ánh sự giống nhau về hình thái tổng thể mà mạng đã học từ hàng triệu ảnh tự nhiên. Đây là đặc trưng tuỳ "
@@ -508,7 +832,7 @@ def sec_extraction_db(r: Report, ctx: dict):
         "không gian nhúng chung E (nối các vector đã chuẩn hoá của mọi bộ, nhân √w_s/scale_s để khoảng cách Euclid "
         "trong E xấp xỉ D):")
     r.bullets([
-        (f"Cây k-d trên không gian PCA: ", f"giảm E ({sum(f['dim'] for f in ctx['feature_sets'])} chiều) xuống "
+        ("Cây k-d trên không gian PCA: ", f"giảm E ({sum(f['dim'] for f in ctx['feature_sets'])} chiều) xuống "
                                            f"{im['kdtree']['pca_dim']} thành phần chính (giữ {pct(im['kdtree']['explained_variance'])} "
                                            "phương sai) rồi dựng cây k-d (SciPy cKDTree). Khi truy vấn, lấy "
                                            f"{config.CANDIDATE_POOL} láng giềng gần nhất trong cây làm tập ứng viên, "
@@ -581,7 +905,7 @@ def sec_search(r: Report, ctx: dict):
         "Sắp xếp giảm dần theo sim, trả về 5 ảnh đầu cùng bảng giá trị trung gian; ghi nhật ký truy vấn.",
     ])
 
-    # ---- 5.2 ket qua trung gian --------------------------------------------------------
+    # Kết quả trung gian ở mục 5.2.
     r.h(2, "5.2. Minh hoạ kết quả trung gian của quá trình truy vấn")
     ex = ctx["examples"]
     ej = ctx["example_json"]
@@ -647,7 +971,7 @@ def sec_search(r: Report, ctx: dict):
         r.figure(FIG / f"1{i}_{e['stem']}_result.png", f"Kết quả top-{k} cho ảnh {e['query']} (backend {e['backend']})",
                  17)
 
-    # ---- 5.3 danh gia ------------------------------------------------------------------
+    # Đánh giá ở mục 5.3.
     sec_filter_feedback(r, ctx)
     r.h(2, "5.4. Đánh giá kết quả")
     r.h(3, "Phương pháp")
@@ -711,11 +1035,11 @@ def sec_search(r: Report, ctx: dict):
     ])
 
 
-def sec_filter_feedback(r: Report, ctx: dict):
+def sec_filter_feedback(r: Report, ctx: dict, num: str = "5.3"):
     ev = ctx["eval"]
     fb = ev.get("feedback", {})
     k = ev["k"]
-    r.h(2, "5.3. Lọc theo siêu dữ liệu và phản hồi liên quan")
+    r.h(2, f"{num}. Lọc theo siêu dữ liệu và phản hồi liên quan")
     r.p("Lọc theo siêu dữ liệu (kết hợp truy vấn quan hệ với truy vấn theo nội dung): người dùng có thể giới hạn "
         "kết quả theo chi, nhóm hình thái hoặc giấy phép – các thuộc tính lưu trong bảng images. Với quét tuyến "
         "tính, bộ lọc được áp lên toàn bộ CSDL trước khi tính khoảng cách; với các chỉ mục, tập ứng viên được nới "
@@ -833,13 +1157,33 @@ def build(ctx: dict) -> Path:
     return r.save(OUT_DOCX)
 
 
+WORD_PDF_PS = """$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject Word.Application
+$w.Visible = $false
+$w.DisplayAlerts = 0
+try {
+    $d = $w.Documents.Open($env:DOCX_IN, $false, $true)
+    $d.ExportAsFixedFormat($env:PDF_OUT, 17)
+    $d.Close(0)
+} finally { $w.Quit() }"""
+
+
 def to_pdf(docx: Path) -> Path | None:
-    if not SOFFICE.exists():
-        print("[pdf] khong tim thay LibreOffice; bo qua chuyen PDF")
-        return None
-    subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(docx.parent), str(docx)],
-                   check=True, capture_output=True, timeout=300)
+    """Chuyển Word sang PDF bằng LibreOffice, với Microsoft Word qua PowerShell COM làm phương án dự phòng trên Windows."""
     pdf = docx.with_suffix(".pdf")
+    if SOFFICE.exists():
+        subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(docx.parent), str(docx)],
+                       check=True, capture_output=True, timeout=300)
+    elif sys.platform == "win32" and shutil.which("powershell"):
+        env = {**os.environ, "DOCX_IN": str(docx.resolve()), "PDF_OUT": str(pdf.resolve())}
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", WORD_PDF_PS],
+                              env=env, capture_output=True, text=True, timeout=300)
+        if proc.returncode != 0:
+            print(f"[pdf] Word khong chuyen duoc PDF: {(proc.stderr or proc.stdout).strip()[-300:]}")
+            return None
+    else:
+        print("[pdf] khong tim thay LibreOffice hay Microsoft Word; bo qua chuyen PDF")
+        return None
     return pdf if pdf.exists() else None
 
 

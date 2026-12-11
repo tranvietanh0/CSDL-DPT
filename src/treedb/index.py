@@ -1,11 +1,8 @@
-"""Khong gian dac trung, do do khoang cach va cac cau truc chi muc (kd-tree, cay R, cay tu phan, K-means).
+"""Chuẩn hóa đặc trưng, tính khoảng cách và tạo các chỉ mục chọn ứng viên.
 
-- Do do khoang cach theo tung bo dac trung (slide bai 8, tr.18): L1, L2, cosine.
-- Chuan hoa: bo dung L2 duoc z-score theo tung chieu; moi bo co "scale" = khoang cach trung binh
-  giua 2 anh ngau nhien trong CSDL, de d/scale ~ 1 -> cac bo dac trung co the cong voi nhau theo trong so.
-- Chi muc: cay k-d, cay R (8 thanh phan chinh dau), cay tu phan PR (2 thanh phan dau) tren khong gian PCA
-  (slide bai 7) va phan cum K-means (slide bai 8, tr.26-28)
-  dung de cat tia ung vien (filter) truoc khi xep hang chinh xac (refine).
+Dùng L1, L2 hoặc cosine theo từng bộ. Các bộ dùng L2 được chuẩn hóa z-score theo chiều.
+Chia khoảng cách cho scale của từng bộ trước khi cộng có trọng số.
+Cây k-d, cây R, cây tứ phân và K-means chọn ứng viên để xếp hạng lại.
 """
 from __future__ import annotations
 
@@ -18,15 +15,22 @@ from scipy.spatial import cKDTree
 from . import config, db
 from .spatial import QuadTree, RTree
 
+# Hằng số dương nhỏ dùng để tránh chia cho 0.
 EPS = 1e-8
+# Tên của bốn chỉ mục lưu trong SQLite.
 INDEX_KDTREE = "kdtree_pca"
 INDEX_KMEANS = "kmeans"
 INDEX_RTREE = "rtree_pca"
 INDEX_QUADTREE = "quadtree_pca"
 
 
+# Tính khoảng cách từ vector truy vấn đến các hàng trong ma trận ứng viên.
+# L1 là tổng độ lệch tuyệt đối, dùng cho đặc trưng màu.
+# L2 là căn tổng bình phương độ lệch, dùng sau z-score cho hình dạng và kết cấu.
+# Khoảng cách cosine bằng 1 trừ độ tương đồng cosine, dùng cho embedding.
+# Dùng phép toán NumPy để tính đồng thời trên nhiều ứng viên.
 def distance(metric: str, q: np.ndarray, X: np.ndarray) -> np.ndarray:
-    """Khoang cach tu q (d,) den tung hang cua X (N,d)."""
+    """Tính khoảng cách từ vector q có d chiều tới từng hàng của ma trận X kích thước N × d."""
     if metric == "l1":
         return np.abs(X - q).sum(axis=1)
     if metric == "l2":
@@ -38,6 +42,13 @@ def distance(metric: str, q: np.ndarray, X: np.ndarray) -> np.ndarray:
     raise ValueError(f"metric khong ho tro: {metric}")
 
 
+# Tính thống kê chuẩn hóa của một bộ để lưu vào feature_stats.
+# Mean và std là trung bình và độ lệch chuẩn theo từng chiều dùng cho z-score.
+# Các chiều có thể dùng thang rất khác nhau, chẳng hạn moment Hu và tỷ lệ diện tích.
+# Chuẩn hóa giúp giảm việc một chiều lấn át khoảng cách L2 vì thang giá trị lớn.
+# Scale là khoảng cách trung bình ước lượng từ 4.000 cặp ngẫu nhiên, bỏ cặp trùng ảnh.
+# Chia cho scale để đưa các khoảng cách về thang tương đương trước khi kết hợp.
+# Dùng std bằng 1 khi chiều gần như hằng số để tránh chia cho 0.
 def fit_stats(X: np.ndarray, metric: str, n_pairs: int = 4000, seed: int = 0) -> dict[str, np.ndarray]:
     mean = X.mean(axis=0).astype(np.float32)
     std = X.std(axis=0).astype(np.float32)
@@ -54,10 +65,12 @@ def fit_stats(X: np.ndarray, metric: str, n_pairs: int = 4000, seed: int = 0) ->
 
 
 class FeatureSpace:
-    """Nap toan bo vector dac trung trong CSDL vao bo nho va tinh khoang cach ket hop."""
+    """Nạp vector vào bộ nhớ để tính khoảng cách kết hợp theo trọng số."""
 
     def __init__(self, conn, sets: list[str] | None = None, weights: dict | None = None):
         self.conn = conn
+        # Đọc danh mục bộ, ma trận vector và các thống kê chuẩn hóa.
+        # Tính và lưu thống kê nếu CSDL chưa có đầy đủ giá trị cần thiết.
         available = {s["set_name"]: s for s in db.list_feature_sets(conn)}
         self.sets = [s for s in (sets or list(available)) if s in available]
         if not self.sets:
@@ -81,10 +94,13 @@ class FeatureSpace:
                 for k, v in st.items():
                     db.put_stat(conn, s, k, v)
             self.stats[s] = st
+        # Giữ sẵn ma trận đã chuẩn hóa để dùng lại giữa các truy vấn.
+        # Ánh xạ mã ảnh tới vị trí hàng trong các ma trận.
         self.Xp = {s: self.prep(s, self.X[s]) for s in self.sets}
         self.pos = {int(i): k for k, i in enumerate(self.ids)}
 
-    # ---- trong so ------------------------------------------------------------------------
+    # Trọng số.
+    # Chuẩn hóa trọng số các bộ đang dùng để tổng bằng 1.
     def set_weights(self, weights: dict | None):
         w = {s: float((weights or config.DEFAULT_WEIGHTS).get(s, 0.0)) for s in self.sets}
         tot = sum(w.values())
@@ -93,7 +109,8 @@ class FeatureSpace:
             tot = float(len(self.sets))
         self.weights = {s: v / tot for s, v in w.items()}
 
-    # ---- chuan hoa ----------------------------------------------------------------------
+    # Chuẩn hóa vector.
+    # Áp dụng z-score cho các bộ dùng L2.
     def prep(self, s: str, v: np.ndarray) -> np.ndarray:
         if self.metric[s] == "l2":
             return (v - self.stats[s]["mean"]) / self.stats[s]["std"]
@@ -102,13 +119,18 @@ class FeatureSpace:
     def scale(self, s: str) -> float:
         return float(self.stats[s]["scale"][0])
 
-    # ---- khoang cach --------------------------------------------------------------------
+    # Khoảng cách.
+    # Tính khoảng cách thô đến các hàng ứng viên. Dùng toàn bộ ma trận nếu rows là None.
     def set_distances(self, s: str, qvec: np.ndarray, rows: np.ndarray | None = None) -> np.ndarray:
         X = self.Xp[s] if rows is None else self.Xp[s][rows]
         return distance(self.metric[s], self.prep(s, qvec.astype(np.float32)), X)
 
     def combined_distances(self, feats: dict[str, np.ndarray], rows: np.ndarray | None = None) -> dict:
-        """feats: {set: vector}. Tra ve raw[s], norm[s] (= raw/scale) va combined = sum w_s * norm[s]."""
+        # Kết hợp các bộ đặc trưng thành một khoảng cách tổng D.
+        # Khoảng cách chuẩn hóa của mỗi bộ bằng khoảng cách thô chia scale.
+        # Tính D bằng tổng các khoảng cách chuẩn hóa nhân trọng số.
+        # Mô-đun search.py dùng D để xếp hạng và tính điểm 1 / (1 + D).
+        """Trả về khoảng cách thô, khoảng cách chuẩn hóa theo từng bộ và tổng có trọng số."""
         raw, norm = {}, {}
         n = len(self.ids) if rows is None else len(rows)
         combined = np.zeros(n, np.float64)
@@ -120,7 +142,9 @@ class FeatureSpace:
             combined += self.weights[s] * norm[s]
         return {"raw": raw, "norm": norm, "combined": combined}
 
-    # ---- khong gian nhung (cho chi muc) --------------------------------------------------
+    # Không gian nhúng dùng cho chỉ mục.
+    # Nối các bộ đã tiền xử lý, nhân từng khối với căn trọng số rồi chia scale.
+    # Chuẩn hóa vector cosine theo độ dài. Khoảng cách Euclid trong không gian này xấp xỉ D.
     def embed(self, feats: dict[str, np.ndarray]) -> np.ndarray:
         parts = []
         for s in self.sets:
@@ -141,14 +165,16 @@ class FeatureSpace:
 
 
 # ---------------------------------------------------------------------------------------
-# Xay dung chi muc
+# Xây dựng các chỉ mục.
 # ---------------------------------------------------------------------------------------
 class PCA:
-    """Phan tich thanh phan chinh bang SVD (numpy) - giam chieu truoc khi dung cay k-d."""
+    """Giảm chiều bằng phân tích thành phần chính, tính qua SVD của NumPy."""
 
     def __init__(self, n_components: int):
         self.n_components = n_components
 
+    # Trừ trung bình rồi giữ các hướng biến thiên chính từ các hàng đầu của vt.
+    # Ghi tỷ lệ phương sai của mỗi hướng PCA được giữ lại.
     def fit(self, X: np.ndarray):
         self.mean_ = X.mean(axis=0)
         Xc = X - self.mean_
@@ -158,21 +184,24 @@ class PCA:
         self.explained_variance_ratio_ = var[:self.n_components] / var.sum()
         return self
 
+    # Chiếu dữ liệu đã trừ trung bình lên các thành phần chính.
     def transform(self, X: np.ndarray) -> np.ndarray:
         return (X - self.mean_) @ self.components_.T
 
 
 def kmeans(X: np.ndarray, k: int, n_init: int = 10, max_iter: int = 100, seed: int = 0):
-    """K-means (Lloyd) voi khoi tao k-means++ - thuat toan slide bai 8 tr.26:
-    (1) khoi tao K diem goc, (2) gan moi ban ghi vao cum gan nhat, (3) cap nhat diem goc = trung binh cum,
-    lap den khi khong con thay doi hoac vuot so vong lap. Chay n_init lan, giu ket qua co inertia nho nhat."""
+    """Chạy thuật toán Lloyd với khởi tạo k-means++.
+
+    Gán các điểm vào tâm gần nhất, cập nhật tâm theo trung bình rồi lặp đến khi hội tụ hoặc hết lượt.
+    Thử n_init lần và giữ kết quả có tổng bình phương khoảng cách tới tâm nhỏ nhất.
+    """
     rng = np.random.default_rng(seed)
     best = None
     for _ in range(n_init):
         centers = np.empty((k, X.shape[1]), np.float64)
         centers[0] = X[rng.integers(len(X))]
         d2 = ((X - centers[0]) ** 2).sum(axis=1)
-        for j in range(1, k):                                  # k-means++
+        for j in range(1, k):                                  # Khởi tạo tâm cụm theo k-means++.
             probs = d2 / d2.sum() if d2.sum() > 0 else np.full(len(X), 1 / len(X))
             centers[j] = X[rng.choice(len(X), p=probs)]
             d2 = np.minimum(d2, ((X - centers[j]) ** 2).sum(axis=1))
@@ -193,6 +222,8 @@ def kmeans(X: np.ndarray, k: int, n_init: int = 10, max_iter: int = 100, seed: i
     return best
 
 
+# Xây bốn chỉ mục và lưu dữ liệu cần nạp lại vào SQLite.
+# Dùng PCA cho ba cấu trúc cây và không gian nhúng đầy đủ cho K-means.
 def build_indexes(conn, space: FeatureSpace, k: int = config.KMEANS_K,
                   pca_dim: int = config.KDTREE_PCA_DIM, seed: int = 0) -> dict:
     E = space.embed_matrix().astype(np.float64)
@@ -213,6 +244,7 @@ def build_indexes(conn, space: FeatureSpace, k: int = config.KMEANS_K,
                        "built_at": meta_kd["built_at"]}
         db.put_index(conn, name, kind, pickle.dumps({"pca": pca, "Z": Z[:, :dim], "ids": space.ids}), metas[kind])
 
+    # Lưu tâm và nhãn cụm vào indexes và image_clusters.
     centers, labels, inertia = kmeans(E, min(k, len(E)), seed=seed)
     labels = labels.astype(int)
     sizes = np.bincount(labels, minlength=len(centers)).tolist()
@@ -227,7 +259,7 @@ def build_indexes(conn, space: FeatureSpace, k: int = config.KMEANS_K,
 
 
 class KDTreeIndex:
-    """Cay k-d (scipy cKDTree) tren toa do PCA cua khong gian nhung."""
+    """Dùng scipy cKDTree để tìm láng giềng trên tọa độ PCA."""
 
     def __init__(self, conn):
         loaded = db.get_index(conn, INDEX_KDTREE)
@@ -239,6 +271,8 @@ class KDTreeIndex:
         self.tree = cKDTree(self.Z)
 
     def candidates(self, space: FeatureSpace, feats: dict, n: int = config.CANDIDATE_POOL) -> dict:
+        # Chiếu truy vấn lên PCA rồi lấy tối đa n láng giềng gần nhất.
+        # Searcher tính lại D trên các ứng viên do chỉ mục trả về.
         z = self.pca.transform(space.embed(feats)[None, :]).astype(np.float32)[0]
         d, idx = self.tree.query(z, k=min(n, len(self.Z)))
         idx = np.atleast_1d(idx)
@@ -246,7 +280,7 @@ class KDTreeIndex:
 
 
 class SpatialIndex:
-    """Cay R / cay tu phan (spatial.py) tren cac thanh phan chinh dau tien cua khong gian nhung."""
+    """Dùng cây R hoặc cây tứ phân trên những thành phần PCA đầu tiên."""
 
     def __init__(self, conn, name: str):
         loaded = db.get_index(conn, name)
@@ -259,12 +293,13 @@ class SpatialIndex:
 
     def candidates(self, space: FeatureSpace, feats: dict, n: int = config.CANDIDATE_POOL) -> dict:
         z = self.pca.transform(space.embed(feats)[None, :])[0, :self.Z.shape[1]]
+        # Tìm các láng giềng theo khoảng cách Euclid trong không gian của cây.
         idx, d, visited = self.tree.knn(z, n)
         return {"rows": idx, "ids": self.ids[idx], "tree_dist": d, "nodes_visited": visited, "z": z}
 
 
 class KMeansIndex:
-    """Phan cum K-means: chon cum gan cau truy van nhat roi chi xet cac anh trong cum do."""
+    """Tìm các cụm K-means có tâm gần truy vấn để chọn ứng viên."""
 
     def __init__(self, conn):
         loaded = db.get_index(conn, INDEX_KMEANS)
@@ -277,11 +312,12 @@ class KMeansIndex:
     def candidates(self, space: FeatureSpace, feats: dict, n: int = config.CANDIDATE_POOL,
                    min_clusters: int = config.KMEANS_MIN_CLUSTERS) -> dict:
         e = space.embed(feats)
+        # Duyệt các cụm theo khoảng cách tới tâm và gom ảnh tới khi đủ ứng viên.
         cd = np.sqrt(((self.centroids - e) ** 2).sum(axis=1))
         order = np.argsort(cd)
         rows: list[int] = []
         used = []
-        for c in order:                       # luon xet it nhat min_clusters cum gan nhat, mo rong neu chua du n
+        for c in order:                       # Luôn xét ít nhất min_clusters cụm nếu có đủ.
             rows += np.where(self.labels == c)[0].tolist()
             used.append(int(c))
             if len(rows) >= n and len(used) >= min_clusters:

@@ -1,12 +1,11 @@
-"""He CSDL quan tri dac trung anh (SQLite) - mo hinh lai (slide bai 1, tr.18; bai 6):
+"""Quản trị đặc trưng ảnh bằng SQLite và tham chiếu đến các tệp JPEG đã tách nền.
 
-  images         : sieu du lieu quan he cua tung anh (ten file, kich thuoc, nguon, tac gia, giay phep, chi/nhom)
-  feature_sets   : mo ta tung bo dac trung (so chieu, do do khoang cach, bo cuc cac khoi)
-  features       : vector dac trung (BLOB float32) cua (anh, bo dac trung)
-  feature_stats  : thong ke chuan hoa (mean, std, scale) cua tung bo
-  indexes        : cau truc chi muc da chieu (PCA + kd-tree, K-means) dang pickle
-  image_clusters : anh thuoc cum nao (truy van theo phan cum)
-  query_log      : nhat ky truy van
+images lưu siêu dữ liệu, feature_sets mô tả các bộ và features lưu vector BLOB float32.
+feature_stats lưu mean, std, scale. indexes lưu các chỉ mục đã tuần tự hóa.
+image_clusters ánh xạ ảnh tới cụm K-means và query_log ghi nhật ký truy vấn.
+
+Ảnh nằm trong data/images_nobg. Tệp CSDL là db/tree_features.sqlite.
+Đọc và ghi dữ liệu ở mô-đun này, còn phép tính khoảng cách nằm trong index.py.
 """
 from __future__ import annotations
 
@@ -19,6 +18,9 @@ import numpy as np
 
 from . import config
 
+# Khóa chính ghép (image_id, set_name) cho phép tối đa một vector mỗi ảnh trong từng bộ.
+# ON DELETE CASCADE xóa vector và phân cụm khi xóa ảnh tương ứng.
+# Ba chỉ mục B-tree hỗ trợ tra theo bộ đặc trưng, cụm và chi.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS images (
     image_id INTEGER PRIMARY KEY, filename TEXT UNIQUE NOT NULL, path TEXT NOT NULL,
@@ -47,6 +49,7 @@ CREATE INDEX IF NOT EXISTS idx_clusters ON image_clusters(index_name, cluster_id
 CREATE INDEX IF NOT EXISTS idx_images_genus ON images(genus);
 """
 
+# Thứ tự cột dùng khi chèn hoặc cập nhật bảng images.
 IMAGE_COLS = ["image_id", "filename", "path", "width", "height", "format", "file_size", "sha1", "source_title",
               "source_url", "author", "license", "genus", "group_label", "orig_width", "orig_height",
               "fg_coverage", "ingested_at"]
@@ -56,18 +59,22 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+# Chuyển vector NumPy thành BLOB float32 liên tiếp, mỗi phần tử chiếm 4 byte.
 def _to_blob(arr: np.ndarray) -> bytes:
     return np.ascontiguousarray(arr, dtype=np.float32).tobytes()
 
 
+# Đọc BLOB thành mảng NumPy float32 bằng cách đảo phép chuyển của _to_blob().
 def _from_blob(b: bytes, dim: int | None = None) -> np.ndarray:
     a = np.frombuffer(b, dtype=np.float32)
     return a.reshape(-1, dim) if dim and a.size != dim else a
 
 
+# Mở hoặc tạo CSDL và bật WAL để có thể đọc trong khi ghi.
+# Bật ràng buộc khóa ngoại và khởi tạo các bảng còn thiếu.
 def connect(path: Path | str = config.DB_PATH) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)  # cho phep Streamlit dung o nhieu luong
+    conn = sqlite3.connect(str(path), check_same_thread=False)  # Cho phép Streamlit dùng kết nối từ nhiều luồng.
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -79,7 +86,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
 
 
-# ---- images ---------------------------------------------------------------------------
+# Bảng ảnh và siêu dữ liệu.
+# Chèn ảnh hoặc cập nhật ảnh trùng filename, rồi trả về image_id.
 def upsert_image(conn, row: dict) -> int:
     rec = {k: row.get(k) for k in IMAGE_COLS}
     if rec["group_label"] is None and "group" in row:
@@ -92,6 +100,7 @@ def upsert_image(conn, row: dict) -> int:
     return int(conn.execute("SELECT image_id FROM images WHERE filename=?", (rec["filename"],)).fetchone()[0])
 
 
+# Đọc một hoặc nhiều ảnh theo image_id bằng truy vấn có tham số.
 def get_image(conn, image_id: int) -> dict | None:
     r = conn.execute("SELECT * FROM images WHERE image_id=?", (int(image_id),)).fetchone()
     return dict(r) if r else None
@@ -104,6 +113,13 @@ def get_images(conn, ids: list[int]) -> dict[int, dict]:
     return {int(r["image_id"]): dict(r) for r in conn.execute(q, [int(i) for i in ids])}
 
 
+def image_file(rec: dict) -> Path:
+    """Trả về đường dẫn đã lưu nếu tệp còn tồn tại. Khi đường dẫn cũ mất hiệu lực, tìm ảnh tách nền trong bản sao dự án hiện tại."""
+    p = Path(str(rec.get("path") or ""))
+    return p if p.is_file() else config.NOBG_DIR / str(rec["filename"])
+
+
+# Đọc toàn bộ ảnh theo thứ tự image_id.
 def list_images(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM images ORDER BY image_id")]
 
@@ -112,7 +128,8 @@ def count_images(conn) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM images").fetchone()[0])
 
 
-# ---- feature sets / features ----------------------------------------------------------
+# Danh mục bộ đặc trưng và vector.
+# Lưu số chiều, độ đo và bố cục khối của một bộ vào feature_sets.
 def upsert_feature_set(conn, set_name: str, dim: int, description: str = "", extractor_version: str = "",
                        metric: str = "l2", layout=None) -> None:
     conn.execute("INSERT INTO feature_sets (set_name, dim, description, extractor_version, metric, layout_json) "
@@ -136,6 +153,7 @@ def put_feature(conn, image_id: int, set_name: str, vec: np.ndarray) -> None:
     put_features_bulk(conn, [(image_id, set_name, vec)])
 
 
+# Ghi một lô vector trong một giao dịch. Lỗi giữa lô sẽ hoàn tác giao dịch.
 def put_features_bulk(conn, rows: list[tuple[int, str, np.ndarray]]) -> None:
     with conn:
         conn.executemany("INSERT INTO features (image_id, set_name, dim, vector) VALUES (?,?,?,?) "
@@ -149,6 +167,8 @@ def get_feature(conn, image_id: int, set_name: str) -> np.ndarray | None:
     return _from_blob(r[0]) if r else None
 
 
+# Đọc vector thành ma trận N × d và mảng mã ảnh tương ứng.
+# FeatureSpace nạp các ma trận vào bộ nhớ để tính khoảng cách bằng NumPy.
 def get_feature_matrix(conn, set_name: str) -> tuple[np.ndarray, np.ndarray]:
     rows = conn.execute("SELECT image_id, dim, vector FROM features WHERE set_name=? ORDER BY image_id",
                         (set_name,)).fetchall()
@@ -159,7 +179,8 @@ def get_feature_matrix(conn, set_name: str) -> tuple[np.ndarray, np.ndarray]:
     return ids, X
 
 
-# ---- stats / indexes / clusters -------------------------------------------------------
+# Thống kê chuẩn hóa, chỉ mục và phân cụm.
+# Lưu mean và std dưới dạng vector, còn scale là một giá trị khoảng cách.
 def put_stat(conn, set_name: str, key: str, arr: np.ndarray) -> None:
     conn.execute("INSERT INTO feature_stats (set_name, key, value) VALUES (?,?,?) "
                  "ON CONFLICT(set_name, key) DO UPDATE SET value=excluded.value", (set_name, key, _to_blob(arr)))
@@ -175,6 +196,7 @@ def get_stats(conn, set_name: str) -> dict[str, np.ndarray]:
             conn.execute("SELECT key, value FROM feature_stats WHERE set_name=?", (set_name,))}
 
 
+# Dùng pickle để lưu chỉ mục và nạp lại mà không phải xây từ đầu.
 def put_index(conn, name: str, kind: str, payload: bytes, meta: dict) -> None:
     with conn:
         conn.execute("INSERT INTO indexes (name, kind, meta_json, payload, built_at) VALUES (?,?,?,?,?) "
@@ -188,6 +210,7 @@ def get_index(conn, name: str) -> tuple[bytes, dict] | None:
     return (r[0], json.loads(r[1] or "{}")) if r else None
 
 
+# Lưu mã cụm K-means của mỗi ảnh trong image_clusters.
 def set_clusters(conn, index_name: str, assignments: list[tuple[int, int]]) -> None:
     with conn:
         conn.execute("DELETE FROM image_clusters WHERE index_name=?", (index_name,))
@@ -207,7 +230,8 @@ def get_cluster_of(conn, index_name: str, image_id: int) -> int | None:
     return int(r[0]) if r else None
 
 
-# ---- nhat ky / tong hop ---------------------------------------------------------------
+# Nhật ký truy vấn và thống kê CSDL.
+# Ghi ảnh truy vấn, phương án tìm kiếm, trọng số, kết quả và thời gian xử lý.
 def log_query(conn, query_path: str, backend: str, weights: dict, top_k: int, results: list,
               elapsed_ms: float) -> int:
     with conn:
@@ -218,6 +242,7 @@ def log_query(conn, query_path: str, backend: str, weights: dict, top_k: int, re
     return int(cur.lastrowid)
 
 
+# Tóm tắt số ảnh, số vector, chỉ mục và kích thước tệp.
 def summary(conn) -> dict:
     path = conn.execute("PRAGMA database_list").fetchone()[2]
     return {
